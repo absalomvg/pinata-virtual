@@ -1,15 +1,17 @@
 import React, { useRef, useState } from 'react';
-import { Sparkles, Upload, Wand2, X } from 'lucide-react';
-import type {
-  CustomPinataShape,
-  DurabilityPreset,
-  EvasionDifficulty,
-  FeedbackSound,
-  PinataConfig,
-  PinataPresetId,
-  TurnMode,
+import { Music2, Sparkles, Upload, Wand2, X } from 'lucide-react';
+import {
+  DEFAULT_YOUTUBE_VIDEO_ID,
+  type CustomPinataShape,
+  type DurabilityPreset,
+  type EvasionDifficulty,
+  type FeedbackSound,
+  type PinataConfig,
+  type PinataPresetId,
+  type TurnMode,
 } from '../../../shared/types';
 import { buildCustomPinataFromImage, fileToDataUrl } from '../lib/imageToPinata';
+import { extractYouTubeVideoId } from './YouTubeSongPlayer';
 
 interface PinataGalleryProps {
   config: PinataConfig;
@@ -86,6 +88,20 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   const [useAiStylize, setUseAiStylize] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [youtubeInput, setYoutubeInput] = useState(
+    `https://www.youtube.com/watch?v=${config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID}`,
+  );
+  const [youtubeError, setYoutubeError] = useState<string | null>(null);
+
+  const handleApplyYoutube = () => {
+    const id = extractYouTubeVideoId(youtubeInput);
+    if (!id) {
+      setYoutubeError('Link o ID de YouTube no válido.');
+      return;
+    }
+    setYoutubeError(null);
+    onUpdateConfig({ turnYoutubeVideoId: id });
+  };
 
   const processAndApplyImage = async (
     dataUrl: string,
@@ -406,6 +422,34 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
               ))}
             </div>
           </div>
+        </div>
+
+        {/* Turn Song YouTube URL */}
+        <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 space-y-2">
+          <label className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+            <Music2 className="w-3.5 h-3.5" />
+            Canción de cada turno (YouTube)
+          </label>
+          <p className="text-[11px] text-white/60">
+            El turno dura exactamente lo que dura este video al presionar "Iniciar turno".
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={youtubeInput}
+              onChange={(e) => setYoutubeInput(e.target.value)}
+              placeholder="https://www.youtube.com/watch?v=4zpwneFV0CQ"
+              className="flex-1 rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+            />
+            <button
+              type="button"
+              onClick={handleApplyYoutube}
+              className="px-3.5 py-2 rounded-xl bg-amber-400 text-black text-xs font-black hover:bg-amber-300 transition shrink-0"
+            >
+              Aplicar
+            </button>
+          </div>
+          {youtubeError && <p className="text-[11px] text-red-300">{youtubeError}</p>}
         </div>
 
         <div className="flex justify-end pt-1">

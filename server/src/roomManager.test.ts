@@ -17,29 +17,31 @@ describe('RoomManager', () => {
     expect(computeDamageStage(0, 20)).toBe(4);
   });
 
-  it('manages turn queue across multiple phones and breaks piñata cleanly', () => {
+  it('registers participant roster, activates turns via button for song duration, and breaks cleanly', () => {
     // Deterministic rng=0 -> quick HP = 9
     const manager = new RoomManager({ rng: () => 0 });
     const created = manager.createRoom('host-1', {
       durability: 'quick',
-      swingsPerTurn: 2,
       turnMode: 'queue',
     });
 
     expect(created.phase).toBe('lobby');
     expect(created.config.presetId).toBe('figma');
+    expect(created.config.turnYoutubeVideoId).toBe('4zpwneFV0CQ');
+    expect(created.turnActive).toBe(false);
 
+    // Two participants scan QR and register in roster
     const p1 = manager.joinPlayer(created.code, 'sock-1', 'Ana', '#F24E1E');
     const p2 = manager.joinPlayer(created.code, 'sock-2', 'Luis', '#1ABCFE');
     expect(p1.ok).toBe(true);
     expect(p2.ok).toBe(true);
     if (!p1.ok || !p2.ok) return;
 
-    expect(p2.state.phase).toBe('playing');
+    // Roster stays paused until Host presses "Iniciar turno"
+    expect(p2.state.turnActive).toBe(false);
     expect(p2.state.activePlayerId).toBe(p1.playerId);
 
-    // Player 2 cannot swing out of turn
-    const wrongTurn = manager.registerSwing(created.code, p2.playerId, {
+    const beforeStart = manager.registerSwing(created.code, p1.playerId, {
       power: 0.9,
       dirX: 1,
       dirY: 0,
@@ -48,18 +50,36 @@ describe('RoomManager', () => {
       source: 'gyro',
       timestamp: 1000,
     });
+    expect(beforeStart.ok).toBe(false);
+
+    // Host clicks "Iniciar turno de Ana" with YouTube song duration (e.g. 38s)
+    const started = manager.startTurn(created.code, 38, 10_000)!;
+    expect(started.turnActive).toBe(true);
+    expect(started.turnDurationSec).toBe(38);
+    expect(started.turnEndsAt).toBe(48_000);
+
+    // Player 2 cannot swing during Ana's song
+    const wrongTurn = manager.registerSwing(created.code, p2.playerId, {
+      power: 0.9,
+      dirX: 1,
+      dirY: 0,
+      peakOmega: 500,
+      peakAccel: 22,
+      source: 'gyro',
+      timestamp: 11_000,
+    });
     expect(wrongTurn.ok).toBe(false);
 
-    // Player 1 takes 2 swings -> turn automatically advances to Player 2
-    for (let i = 0; i < 2; i++) {
+    // Ana can swing multiple times while the song plays
+    for (let i = 0; i < 3; i++) {
       const reg = manager.registerSwing(created.code, p1.playerId, {
-        power: 0.8,
+        power: 0.75,
         dirX: 0.7,
         dirY: 0,
-        peakOmega: 550,
-        peakAccel: 24,
+        peakOmega: 520,
+        peakAccel: 23,
         source: 'gyro',
-        timestamp: 2000 + i * 600,
+        timestamp: 12_000 + i * 700,
       });
       expect(reg.ok).toBe(true);
       if (!reg.ok) return;
@@ -68,36 +88,35 @@ describe('RoomManager', () => {
         playerId: p1.playerId,
         hit: true,
         sweetSpot: false,
-        power: 0.8,
+        power: 0.75,
       });
       expect(res).not.toBeNull();
+      expect(res!.state.turnActive).toBe(true);
     }
 
-    const afterTurn1 = manager.getRoomState(created.code)!;
-    expect(afterTurn1.activePlayerId).toBe(p2.playerId);
-    expect(afterTurn1.swingsLeftInTurn).toBe(2);
+    // Song finishes -> Host emits turn:end -> advances to Luis and pauses for button
+    const afterSong = manager.endTurn(created.code, { advance: true })!;
+    expect(afterSong.turnActive).toBe(false);
+    expect(afterSong.activePlayerId).toBe(p2.playerId);
 
-    // Keep hitting alternating turns until it breaks
+    // Host starts Luis's turn -> Luis breaks the piñata
+    manager.startTurn(created.code, 38, 60_000);
     let broken = false;
-    let safety = 0;
-    while (!broken && safety < 25) {
-      safety++;
-      const cur = manager.getRoomState(created.code)!;
-      const activeId = cur.activePlayerId!;
-      const reg = manager.registerSwing(created.code, activeId, {
+    for (let i = 0; i < 15 && !broken; i++) {
+      const reg = manager.registerSwing(created.code, p2.playerId, {
         power: 0.95,
         dirX: -0.8,
         dirY: 0,
         peakOmega: 700,
         peakAccel: 30,
         source: 'gyro',
-        timestamp: 5000 + safety * 600,
+        timestamp: 61_000 + i * 600,
       });
       expect(reg.ok).toBe(true);
       if (!reg.ok) break;
       const res = manager.resolveSwingEvaluation(created.code, {
         swingId: reg.event.swingId,
-        playerId: activeId,
+        playerId: p2.playerId,
         hit: true,
         sweetSpot: true,
         power: 0.95,
@@ -105,16 +124,17 @@ describe('RoomManager', () => {
       if (res?.result.outcome === 'break') {
         broken = true;
         expect(res.state.phase).toBe('broken');
+        expect(res.state.turnActive).toBe(false);
         expect(res.state.damageStage).toBe(4);
-        expect(res.state.stats.breakerPlayerId).toBe(activeId);
+        expect(res.state.stats.breakerPlayerId).toBe(p2.playerId);
       }
     }
-
     expect(broken).toBe(true);
 
-    // Restart keeps players connected
+    // Restart keeps the entire registered participant roster
     const restarted = manager.restartRound(created.code)!;
     expect(restarted.phase).toBe('playing');
+    expect(restarted.turnActive).toBe(false);
     expect(restarted.damageStage).toBe(0);
     expect(restarted.players.length).toBe(2);
   });

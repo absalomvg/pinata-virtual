@@ -35,6 +35,9 @@ interface RoomInternal {
   config: PinataConfig;
   players: PlayerInternal[];
   activePlayerIndex: number;
+  turnActive: boolean;
+  turnStartedAt: number | null;
+  turnDurationSec: number | null;
   swingsLeftInTurn: number;
   turnEndsAt: number | null;
   maxHp: number;
@@ -110,6 +113,9 @@ export class RoomManager {
       config,
       players: [],
       activePlayerIndex: 0,
+      turnActive: false,
+      turnStartedAt: null,
+      turnDurationSec: null,
       swingsLeftInTurn: config.swingsPerTurn,
       turnEndsAt: null,
       maxHp,
@@ -169,8 +175,8 @@ export class RoomManager {
         existing.connected = true;
         existing.name = cleanName;
         existing.color = color || existing.color;
-        if (room.phase === 'lobby') {
-          this.startPlaying(room);
+        if (!room.players[room.activePlayerIndex]?.connected) {
+          room.activePlayerIndex = room.players.indexOf(existing);
         }
         return { ok: true, playerId: existing.id, state: this.toPublicState(room) };
       }
@@ -191,15 +197,15 @@ export class RoomManager {
     };
     room.players.push(player);
 
-    // If this is the first connected player or no active player is connected, activate them
+    // Point activePlayerIndex to first connected participant if nobody is selected yet
     if (room.players.length === 1 || !room.players[room.activePlayerIndex]?.connected) {
       room.activePlayerIndex = room.players.length - 1;
       room.swingsLeftInTurn = room.config.swingsPerTurn;
-      this.refreshTurnTimer(room);
     }
 
+    // Stay paused (turnActive = false) until Host presses "Iniciar Turno" so everyone can register cleanly
     if (room.phase === 'lobby') {
-      this.startPlaying(room);
+      room.phase = 'playing';
     }
 
     return { ok: true, playerId, state: this.toPublicState(room) };
@@ -217,6 +223,7 @@ export class RoomManager {
         room.players[idx].socketId = null;
         room.lastActivityAt = Date.now();
         if (idx === room.activePlayerIndex && room.phase === 'playing') {
+          this.stopTurnInternal(room);
           this.selectNextConnectedPlayer(room);
         }
         return { roomCode: room.code, state: this.toPublicState(room), isHost: false };
@@ -247,6 +254,105 @@ export class RoomManager {
     return this.toPublicState(room);
   }
 
+  /** Host presses the Start Turn button to launch the song & enable the active player's stick */
+  startTurn(code: string, durationSec?: number, now: number = Date.now()): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || room.phase === 'broken') return null;
+
+    // Ensure a connected player is selected
+    if (!room.players[room.activePlayerIndex]?.connected) {
+      this.selectNextConnectedPlayer(room);
+    }
+    if (!room.players[room.activePlayerIndex]?.connected) {
+      return this.toPublicState(room);
+    }
+
+    room.phase = 'playing';
+    if (!room.stats.startedAt) {
+      room.stats.startedAt = now;
+    }
+
+    const validDuration =
+      typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 3
+        ? Number(durationSec.toFixed(1))
+        : room.config.turnSeconds;
+
+    room.turnActive = true;
+    room.turnStartedAt = now;
+    room.turnDurationSec = validDuration;
+    room.turnEndsAt = now + Math.round(validDuration * 1000);
+    room.swingsLeftInTurn = room.config.swingsPerTurn;
+    room.lastActivityAt = now;
+
+    return this.toPublicState(room);
+  }
+
+  /** Sync exact YouTube video duration once player metadata resolves */
+  updateTurnDuration(code: string, durationSec: number): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !room.turnActive || !room.turnStartedAt) return null;
+    if (!Number.isFinite(durationSec) || durationSec <= 3) return null;
+
+    const cleanDur = Number(durationSec.toFixed(1));
+    room.turnDurationSec = cleanDur;
+    room.turnEndsAt = room.turnStartedAt + Math.round(cleanDur * 1000);
+    room.lastActivityAt = Date.now();
+    return this.toPublicState(room);
+  }
+
+  /** Called when the YouTube song finishes or the Host manually ends/skips the turn */
+  endTurn(code: string, options?: { advance?: boolean }): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || room.phase === 'broken') return null;
+
+    this.stopTurnInternal(room);
+    if (options?.advance !== false && room.config.turnMode === 'queue') {
+      this.selectNextConnectedPlayer(room);
+    }
+    room.lastActivityAt = Date.now();
+    return this.toPublicState(room);
+  }
+
+  selectPlayer(code: string, playerId: string): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return null;
+    const idx = room.players.findIndex((p) => p.id === playerId && p.connected);
+    if (idx === -1) return null;
+
+    this.stopTurnInternal(room);
+    room.activePlayerIndex = idx;
+    room.swingsLeftInTurn = room.config.swingsPerTurn;
+    room.lastActivityAt = Date.now();
+    return this.toPublicState(room);
+  }
+
+  removePlayer(code: string, playerId: string): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return null;
+    const idx = room.players.findIndex((p) => p.id === playerId);
+    if (idx === -1) return null;
+
+    const wasActive = idx === room.activePlayerIndex;
+    room.players.splice(idx, 1);
+
+    if (room.players.length === 0) {
+      this.stopTurnInternal(room);
+      room.activePlayerIndex = 0;
+      if (room.phase === 'playing') room.phase = 'lobby';
+    } else if (wasActive) {
+      this.stopTurnInternal(room);
+      room.activePlayerIndex = idx % room.players.length;
+      if (!room.players[room.activePlayerIndex]?.connected) {
+        this.selectNextConnectedPlayer(room);
+      }
+    } else if (idx < room.activePlayerIndex) {
+      room.activePlayerIndex = Math.max(0, room.activePlayerIndex - 1);
+    }
+
+    room.lastActivityAt = Date.now();
+    return this.toPublicState(room);
+  }
+
   registerSwing(
     code: string,
     playerId: string,
@@ -265,12 +371,16 @@ export class RoomManager {
       if (!activePlayer || activePlayer.id !== playerId) {
         return { ok: false, reason: 'Aún no es tu turno' };
       }
+      if (!room.turnActive) {
+        return { ok: false, reason: 'Espera a que inicien la canción de tu turno' };
+      }
       playerName = activePlayer.name;
       playerColor = activePlayer.color;
     }
 
     if (room.phase === 'lobby') {
-      this.startPlaying(room);
+      room.phase = 'playing';
+      if (!room.stats.startedAt) room.stats.startedAt = Date.now();
     }
 
     const clampedPower = Math.max(0.25, Math.min(1, Number(swing.power) || 0.5));
@@ -349,7 +459,7 @@ export class RoomManager {
       if (room.currentHp <= 0) {
         outcome = 'break';
         room.phase = 'broken';
-        room.turnEndsAt = null;
+        this.stopTurnInternal(room);
         room.stats.breakerPlayerId = pending.playerId;
         room.stats.breakerName = pending.playerName;
         room.stats.brokenAt = Date.now();
@@ -363,11 +473,14 @@ export class RoomManager {
       }
     }
 
-    // Update turn counter for real players
-    if (room.phase === 'playing' && player) {
+    // Only decrement fixed swing limit when unlimitedSwingsDuringSong is disabled
+    if (room.phase === 'playing' && player && !room.config.unlimitedSwingsDuringSong) {
       room.swingsLeftInTurn = Math.max(0, room.swingsLeftInTurn - 1);
       if (room.swingsLeftInTurn <= 0) {
-        this.advanceTurnInternal(room);
+        this.stopTurnInternal(room);
+        if (room.config.turnMode === 'queue') {
+          this.selectNextConnectedPlayer(room);
+        }
       }
     }
 
@@ -391,10 +504,7 @@ export class RoomManager {
   }
 
   advanceTurn(code: string): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
-    if (!room || room.phase !== 'playing') return null;
-    this.advanceTurnInternal(room);
-    return this.toPublicState(room);
+    return this.endTurn(code, { advance: true });
   }
 
   restartRound(code: string, configPatch?: Partial<PinataConfig>): RoomState | null {
@@ -411,6 +521,7 @@ export class RoomManager {
     room.totalHitsReceived = 0;
     room.pendingSwings.clear();
     room.stats = emptyStats();
+    this.stopTurnInternal(room);
 
     for (const p of room.players) {
       p.hits = 0;
@@ -424,9 +535,6 @@ export class RoomManager {
     room.swingsLeftInTurn = room.config.swingsPerTurn;
     if (hasConnected) {
       this.selectNextConnectedPlayer(room);
-      room.stats.startedAt = Date.now();
-    } else {
-      room.turnEndsAt = null;
     }
 
     room.lastActivityAt = Date.now();
@@ -436,27 +544,24 @@ export class RoomManager {
   tickTimers(now: number = Date.now()): Array<{ code: string; state: RoomState }> {
     const updated: Array<{ code: string; state: RoomState }> = [];
     for (const room of this.rooms.values()) {
-      // Expire stale pending swings (> 5s)
       for (const [id, pending] of room.pendingSwings.entries()) {
         if (now - pending.createdAt > 5000) {
           room.pendingSwings.delete(id);
         }
       }
 
+      // Safety fallback: end turn if YouTube ENDED event wasn't received within +2s of song duration
       if (
         room.phase === 'playing' &&
-        room.config.turnMode === 'queue' &&
+        room.turnActive &&
         room.turnEndsAt !== null &&
-        now >= room.turnEndsAt
+        now >= room.turnEndsAt + 2000
       ) {
-        const connectedCount = room.players.filter((p) => p.connected).length;
-        if (connectedCount >= 2) {
-          this.advanceTurnInternal(room);
-          updated.push({ code: room.code, state: this.toPublicState(room) });
-        } else {
-          // Single player: smoothly extend timer
-          this.refreshTurnTimer(room, now);
+        this.stopTurnInternal(room);
+        if (room.config.turnMode === 'queue') {
+          this.selectNextConnectedPlayer(room);
         }
+        updated.push({ code: room.code, state: this.toPublicState(room) });
       }
     }
     return updated;
@@ -473,29 +578,17 @@ export class RoomManager {
     return removed;
   }
 
-  private startPlaying(room: RoomInternal): void {
-    room.phase = 'playing';
-    if (!room.stats.startedAt) {
-      room.stats.startedAt = Date.now();
-    }
+  private stopTurnInternal(room: RoomInternal): void {
+    room.turnActive = false;
+    room.turnStartedAt = null;
+    room.turnEndsAt = null;
     room.swingsLeftInTurn = room.config.swingsPerTurn;
-    this.refreshTurnTimer(room);
-  }
-
-  private advanceTurnInternal(room: RoomInternal): void {
-    room.swingsLeftInTurn = room.config.swingsPerTurn;
-    if (room.config.turnMode === 'queue') {
-      this.selectNextConnectedPlayer(room);
-    } else {
-      this.refreshTurnTimer(room);
-    }
   }
 
   private selectNextConnectedPlayer(room: RoomInternal): void {
     const n = room.players.length;
     if (n === 0) {
       room.activePlayerIndex = 0;
-      room.turnEndsAt = null;
       return;
     }
     for (let offset = 1; offset <= n; offset++) {
@@ -503,19 +596,8 @@ export class RoomManager {
       if (room.players[idx].connected) {
         room.activePlayerIndex = idx;
         room.swingsLeftInTurn = room.config.swingsPerTurn;
-        this.refreshTurnTimer(room);
         return;
       }
-    }
-    room.turnEndsAt = null;
-  }
-
-  private refreshTurnTimer(room: RoomInternal, now: number = Date.now()): void {
-    const connectedCount = room.players.filter((p) => p.connected).length;
-    if (connectedCount > 0 && room.phase === 'playing') {
-      room.turnEndsAt = now + room.config.turnSeconds * 1000;
-    } else {
-      room.turnEndsAt = null;
     }
   }
 
@@ -529,6 +611,9 @@ export class RoomManager {
       players: room.players.map(({ socketId: _s, ...pub }) => pub),
       activePlayerIndex: room.activePlayerIndex,
       activePlayerId,
+      turnActive: room.turnActive,
+      turnStartedAt: room.turnStartedAt,
+      turnDurationSec: room.turnDurationSec,
       swingsLeftInTurn: room.swingsLeftInTurn,
       turnEndsAt: room.turnEndsAt,
       damageStage: computeDamageStage(room.currentHp, room.maxHp),

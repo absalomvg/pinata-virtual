@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Hand,
+  Music2,
   RefreshCw,
   ShieldAlert,
   Smartphone,
@@ -57,6 +58,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   const [motionLevel, setMotionLevel] = useState(0);
   const [lastOutcome, setLastOutcome] = useState<HitResultPayload | null>(null);
   const [flashColor, setFlashColor] = useState<string | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
 
   const feedbackRef = useRef<MobileFeedbackEngine | null>(null);
   const sensorRef = useRef<MobileSensorController | null>(null);
@@ -67,10 +69,21 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
     feedbackRef.current = new MobileFeedbackEngine();
   }
 
+  const isSelectedNext = useMemo(() => {
+    if (!roomState || !playerId) return false;
+    return roomState.phase !== 'broken' && roomState.activePlayerId === playerId;
+  }, [roomState, playerId]);
+
   const isMyTurn = useMemo(() => {
     if (!roomState || !playerId) return false;
-    return roomState.phase === 'playing' && roomState.activePlayerId === playerId;
+    return roomState.phase === 'playing' && roomState.activePlayerId === playerId && roomState.turnActive;
   }, [roomState, playerId]);
+
+  useEffect(() => {
+    if (!isMyTurn) return;
+    const id = window.setInterval(() => setClockNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [isMyTurn]);
 
   const queuePosition = useMemo(() => {
     if (!roomState || !playerId) return -1;
@@ -90,7 +103,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   const sendSwingRef = useRef<(swing: SwingPayload) => void>(() => {});
   sendSwingRef.current = (swing: SwingPayload) => {
     if (!roomState || !playerId || roomState.phase !== 'playing') return;
-    if (roomState.activePlayerId !== playerId) return;
+    if (roomState.activePlayerId !== playerId || !roomState.turnActive) return;
 
     const socket = getSocket();
     socket.emit('controller:swing', {
@@ -376,6 +389,18 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
     );
   }
 
+  const secondsRemaining = useMemo(() => {
+    if (!roomState?.turnEndsAt || !roomState.turnActive) return null;
+    return Math.max(0, Math.ceil((roomState.turnEndsAt - clockNow) / 1000));
+  }, [roomState?.turnEndsAt, roomState?.turnActive, clockNow]);
+
+  const songProgressPct = useMemo(() => {
+    if (!roomState?.turnStartedAt || !roomState.turnEndsAt || !roomState.turnActive) return 0;
+    const total = Math.max(1000, roomState.turnEndsAt - roomState.turnStartedAt);
+    const elapsed = Math.max(0, clockNow - roomState.turnStartedAt);
+    return Math.min(100, (elapsed / total) * 100);
+  }, [roomState?.turnStartedAt, roomState?.turnEndsAt, roomState?.turnActive, clockNow]);
+
   // ---------------- CONTROLLER SCREEN ----------------
   const isBroken = roomState.phase === 'broken';
   const isWinner = isBroken && roomState.stats.breakerPlayerId === playerId;
@@ -487,18 +512,23 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               </p>
             </div>
 
-            {/* Remaining swings dots */}
-            <div className="flex items-center gap-2">
-              {Array.from({ length: roomState.config.swingsPerTurn }).map((_, idx) => (
+            {/* Live song countdown progress bar during turn */}
+            <div className="w-full max-w-xs space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="inline-flex items-center gap-1.5 text-amber-300">
+                  <Music2 className="w-3.5 h-3.5 animate-pulse" />
+                  ¡Mientras suena la canción!
+                </span>
+                {secondsRemaining !== null && (
+                  <span className="font-mono text-white">{secondsRemaining}s</span>
+                )}
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-black/45 overflow-hidden border border-white/15">
                 <div
-                  key={idx}
-                  className={`h-2.5 w-7 rounded-full transition-all ${
-                    idx < roomState.swingsLeftInTurn
-                      ? 'bg-amber-400 shadow-[0_0_10px_rgba(250,204,21,0.7)]'
-                      : 'bg-white/15'
-                  }`}
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 transition-all duration-200"
+                  style={{ width: `${songProgressPct}%` }}
                 />
-              ))}
+              </div>
             </div>
 
             {/* Interactive Swipe/Tap Strike Pad + Live Gyro Gauge */}
@@ -566,6 +596,26 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               </div>
             )}
           </>
+        ) : isSelectedNext ? (
+          <div className="space-y-4 max-w-xs">
+            <div className="w-20 h-20 rounded-full bg-amber-400/20 border-2 border-amber-300/60 mx-auto flex items-center justify-center text-4xl animate-pulse">
+              🏏
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
+                ¡Eres el siguiente!
+              </p>
+              <h2 className="text-3xl font-black">Prepárate 🎵</h2>
+              <p className="text-sm text-white/80 leading-relaxed">
+                Tu celular se activará automáticamente en cuanto presionen{' '}
+                <strong>Iniciar turno</strong> en la pantalla y comience la canción.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 text-xs text-white/80">
+              <Music2 className="w-3.5 h-3.5 text-amber-300" />
+              Sujeta bien tu celular y ponte en posición
+            </div>
+          </div>
         ) : (
           <div className="space-y-4 max-w-xs">
             <div className="w-20 h-20 rounded-full bg-white/10 border border-white/20 mx-auto flex items-center justify-center text-3xl">
@@ -573,12 +623,21 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
             </div>
             <div className="space-y-1">
               <p className="text-xs font-bold uppercase tracking-widest text-purple-300">
-                En la fila · Posición #{Math.max(1, queuePosition + 1)}
+                Registrado en la lista · Posición #{Math.max(1, queuePosition + 1)}
               </p>
               <h2 className="text-2xl font-black">Espera tu turno</h2>
               <p className="text-sm text-white/70">
-                Ahora está golpeando <strong>{activePlayerName || 'otro jugador'}</strong>. Tu
-                celular vibrará y sonará cuando te toque.
+                {roomState.turnActive ? (
+                  <>
+                    Ahora está golpeando <strong>{activePlayerName || 'otro jugador'}</strong>{' '}
+                    mientras suena la canción.
+                  </>
+                ) : (
+                  <>
+                    Sigue <strong>{activePlayerName || 'el primer participante'}</strong>. Tu
+                    celular vibrará cuando te toque.
+                  </>
+                )}
               </p>
             </div>
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 text-xs text-white/80">

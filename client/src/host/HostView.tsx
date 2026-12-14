@@ -25,6 +25,7 @@ import { getSocket } from '../lib/socket';
 import { PinataGallery } from './PinataGallery';
 import { TurnOverlay } from './TurnOverlay';
 import { VictoryModal } from './VictoryModal';
+import { YouTubeSongPlayer, type YouTubeSongPlayerHandle } from './YouTubeSongPlayer';
 
 interface FloatingCallout {
   id: string;
@@ -45,12 +46,14 @@ const PRESET_LABELS: Record<string, string> = {
 export const HostView: React.FC = () => {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<PinataScene | null>(null);
+  const ytPlayerRef = useRef<YouTubeSongPlayerHandle | null>(null);
   const audioRef = useRef<HostAudio | null>(null);
   if (!audioRef.current) {
     audioRef.current = new HostAudio();
   }
 
   const [roomState, setRoomState] = useState<RoomState | null>(null);
+  const [songProgress, setSongProgress] = useState<{ currentSec: number; durationSec: number } | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrExpanded, setQrExpanded] = useState(false);
   const [qrHidden, setQrHidden] = useState(false);
@@ -201,6 +204,8 @@ export const HostView: React.FC = () => {
       pushCallout(result);
 
       if (result.outcome === 'break') {
+        ytPlayerRef.current?.stop();
+        setSongProgress(null);
         window.setTimeout(() => setShowVictoryModal(true), 1700);
       }
     };
@@ -272,14 +277,57 @@ export const HostView: React.FC = () => {
     if (!roomState) return;
     audioRef.current?.unlock();
     audioRef.current?.stopCelebrationMusic();
+    ytPlayerRef.current?.stop();
+    setSongProgress(null);
     setShowVictoryModal(false);
     getSocket().emit('game:restart', { roomCode: roomState.code });
   };
 
-  const handleNextTurn = () => {
+  const handleStartTurn = () => {
     if (!roomState) return;
-    getSocket().emit('turn:next', { roomCode: roomState.code });
+    audioRef.current?.unlock();
+    const knownDuration = ytPlayerRef.current?.playFromStart() ?? undefined;
+    setSongProgress(knownDuration ? { currentSec: 0, durationSec: knownDuration } : null);
+    getSocket().emit('turn:start', {
+      roomCode: roomState.code,
+      durationSec: knownDuration,
+    });
   };
+
+  const handleEndTurn = () => {
+    if (!roomState) return;
+    ytPlayerRef.current?.stop();
+    setSongProgress(null);
+    getSocket().emit('turn:end', { roomCode: roomState.code, advance: true });
+  };
+
+  const handleSelectPlayer = (playerId: string) => {
+    if (!roomState) return;
+    ytPlayerRef.current?.stop();
+    setSongProgress(null);
+    getSocket().emit('turn:select_player', { roomCode: roomState.code, playerId });
+  };
+
+  const handleRemovePlayer = (playerId: string) => {
+    if (!roomState) return;
+    getSocket().emit('turn:remove_player', { roomCode: roomState.code, playerId });
+  };
+
+  const handleSongDurationKnown = useCallback((durationSec: number) => {
+    const current = roomStateRef.current;
+    if (!current || !current.turnActive) return;
+    getSocket().emit('turn:update_duration', {
+      roomCode: current.code,
+      durationSec,
+    });
+  }, []);
+
+  const handleSongEnded = useCallback(() => {
+    const current = roomStateRef.current;
+    if (!current || !current.turnActive) return;
+    setSongProgress(null);
+    getSocket().emit('turn:end', { roomCode: current.code, advance: true });
+  }, []);
 
   const toggleMute = () => {
     const next = !muted;
@@ -413,8 +461,30 @@ export const HostView: React.FC = () => {
         ))}
       </div>
 
-      {/* Turn Queue Overlay (bottom-left) */}
-      {roomState && <TurnOverlay roomState={roomState} onNextTurn={handleNextTurn} />}
+      {/* YouTube Turn Song Player ("¡Dale, dale, dale!") */}
+      {roomState && (
+        <YouTubeSongPlayer
+          ref={ytPlayerRef}
+          videoId={roomState.config.turnYoutubeVideoId}
+          active={roomState.turnActive && roomState.phase === 'playing'}
+          muted={muted}
+          onDurationKnown={handleSongDurationKnown}
+          onProgress={(currentSec, durationSec) => setSongProgress({ currentSec, durationSec })}
+          onSongEnded={handleSongEnded}
+        />
+      )}
+
+      {/* Turn Queue & Participant Roster Overlay (bottom-left) */}
+      {roomState && (
+        <TurnOverlay
+          roomState={roomState}
+          songProgress={songProgress}
+          onStartTurn={handleStartTurn}
+          onEndTurn={handleEndTurn}
+          onSelectPlayer={handleSelectPlayer}
+          onRemovePlayer={handleRemovePlayer}
+        />
+      )}
 
       {/* Compact QR Card (bottom-right) */}
       {roomState && !qrHidden && !qrExpanded && (

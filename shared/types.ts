@@ -34,6 +34,10 @@ export interface PinataConfig {
   turnMode: TurnMode;
   swingsPerTurn: number;
   turnSeconds: number;
+  /** YouTube video ID played during each active turn ("¡Dale, dale, dale!") */
+  turnYoutubeVideoId: string;
+  /** When true, player can swing freely until the turn song finishes */
+  unlimitedSwingsDuringSong: boolean;
   defaultSound: FeedbackSound;
   customData?: CustomPinataData | null;
 }
@@ -69,6 +73,10 @@ export interface RoomState {
   players: PlayerInfo[];
   activePlayerIndex: number;
   activePlayerId: string | null;
+  /** True only after the Host presses the Start Turn button while the song is playing */
+  turnActive: boolean;
+  turnStartedAt: number | null;
+  turnDurationSec: number | null;
   swingsLeftInTurn: number;
   turnEndsAt: number | null;
   /** Visual damage stage 0 (intact) -> 3 (cracked) -> 4 (broken) */
@@ -146,13 +154,17 @@ export interface CreateRoomAck {
   state?: RoomState;
 }
 
+export const DEFAULT_YOUTUBE_VIDEO_ID = '4zpwneFV0CQ';
+
 export const DEFAULT_PINATA_CONFIG: PinataConfig = {
   presetId: 'figma',
   evasion: 'normal',
   durability: 'classic',
   turnMode: 'queue',
   swingsPerTurn: 5,
-  turnSeconds: 25,
+  turnSeconds: 45,
+  turnYoutubeVideoId: DEFAULT_YOUTUBE_VIDEO_ID,
+  unlimitedSwingsDuringSong: true,
   defaultSound: 'boxing_bell',
   customData: null,
 };

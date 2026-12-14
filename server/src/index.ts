@@ -131,6 +131,41 @@ io.on('connection', (socket) => {
     io.to(resolved.state.code).emit('room:state', resolved.state);
   });
 
+  socket.on('turn:start', (payload: { roomCode: string; durationSec?: number }) => {
+    const state = rooms.startTurn(payload.roomCode, payload.durationSec);
+    if (state) {
+      io.to(state.code).emit('room:state', state);
+    }
+  });
+
+  socket.on('turn:update_duration', (payload: { roomCode: string; durationSec: number }) => {
+    const state = rooms.updateTurnDuration(payload.roomCode, payload.durationSec);
+    if (state) {
+      io.to(state.code).emit('room:state', state);
+    }
+  });
+
+  socket.on('turn:end', (payload: { roomCode: string; advance?: boolean }) => {
+    const state = rooms.endTurn(payload.roomCode, { advance: payload.advance });
+    if (state) {
+      io.to(state.code).emit('room:state', state);
+    }
+  });
+
+  socket.on('turn:select_player', (payload: { roomCode: string; playerId: string }) => {
+    const state = rooms.selectPlayer(payload.roomCode, payload.playerId);
+    if (state) {
+      io.to(state.code).emit('room:state', state);
+    }
+  });
+
+  socket.on('turn:remove_player', (payload: { roomCode: string; playerId: string }) => {
+    const state = rooms.removePlayer(payload.roomCode, payload.playerId);
+    if (state) {
+      io.to(state.code).emit('room:state', state);
+    }
+  });
+
   socket.on('turn:next', (payload: { roomCode: string }) => {
     const state = rooms.advanceTurn(payload.roomCode);
     if (state) {
