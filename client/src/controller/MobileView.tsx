@@ -397,7 +397,11 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setFeedbackSound(opt.id)}
+                    onClick={() => {
+                      setFeedbackSound(opt.id);
+                      feedbackRef.current?.unlock();
+                      feedbackRef.current?.playHitFeedback('hit', opt.id, 0.85);
+                    }}
                     className={`rounded-xl px-2 py-2.5 text-xs font-semibold border transition ${
                       feedbackSound === opt.id
                         ? 'bg-orange-500/25 border-orange-400 text-white'
@@ -500,15 +504,17 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
           </button>
           <button
             type="button"
-            onClick={() =>
-              setFeedbackSound((cur) =>
-                cur === 'boxing_bell'
+            onClick={() => {
+              const next: FeedbackSound =
+                feedbackSound === 'boxing_bell'
                   ? 'wood_whack'
-                  : cur === 'wood_whack'
+                  : feedbackSound === 'wood_whack'
                     ? 'cartoon_bonk'
-                    : 'boxing_bell',
-              )
-            }
+                    : 'boxing_bell';
+              setFeedbackSound(next);
+              feedbackRef.current?.unlock();
+              feedbackRef.current?.playHitFeedback('hit', next, 0.85);
+            }}
             className="px-2.5 py-1.5 rounded-full bg-white/12 border border-white/20 text-[11px] font-semibold flex items-center gap-1"
           >
             <Bell className="w-3.5 h-3.5 text-amber-300" />

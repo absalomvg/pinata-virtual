@@ -47,25 +47,25 @@ const EVASION_PRESETS: Record<EvasionDifficulty, EvasionParams> = {
     yankDuration: 0,
   },
   easy: {
-    swayAmpX: 0.72,
-    swaySpeed: 1.05,
-    yankChancePerSec: 0.22,
-    yankHeight: 1.75,
-    yankDuration: 0.85,
+    swayAmpX: 0.92,
+    swaySpeed: 1.2,
+    yankChancePerSec: 0.3,
+    yankHeight: 1.9,
+    yankDuration: 0.9,
   },
   normal: {
-    swayAmpX: 1.25,
-    swaySpeed: 1.55,
-    yankChancePerSec: 0.42,
-    yankHeight: 2.2,
-    yankDuration: 0.95,
+    swayAmpX: 1.55,
+    swaySpeed: 1.75,
+    yankChancePerSec: 0.56,
+    yankHeight: 2.35,
+    yankDuration: 1.0,
   },
   hard: {
-    swayAmpX: 1.78,
-    swaySpeed: 2.15,
-    yankChancePerSec: 0.72,
-    yankHeight: 2.45,
-    yankDuration: 1.05,
+    swayAmpX: 2.05,
+    swaySpeed: 2.3,
+    yankChancePerSec: 0.85,
+    yankHeight: 2.55,
+    yankDuration: 1.1,
   },
 };
 
@@ -260,8 +260,7 @@ export class PhysicsRig {
 
   isInStrikeZone(): boolean {
     if (this.difficulty === 'off') return true;
-    // Strike zone: centered horizontally within 1.95 units, and vertically below y = 2.05
-    return Math.abs(this.posX) <= 1.95 && this.posY <= 2.05 && this.posY >= -0.8;
+    return Math.abs(this.posX) <= 1.48 && this.posY <= 1.82 && this.posY >= -0.7;
   }
 
   evaluateSwing(dirX: number, _dirY: number, power: number): SwingCheckResult {
@@ -270,21 +269,21 @@ export class PhysicsRig {
     }
 
     // Effective strike center shifts slightly toward the player's swing side
-    const aimX = dirX * 0.45;
+    const aimX = dirX * 0.35;
     const dx = this.posX - aimX;
     const dy = this.posY - 0.8;
-    const dist = Math.hypot(dx * 0.85, dy * 1.1);
+    const dist = Math.hypot(dx * 0.95, dy * 1.15);
 
-    // If pulled way up out of reach, always miss!
-    if (this.posY > 2.15) {
+    // If pulled up out of reach, always miss!
+    if (this.posY > 1.88) {
       return { hit: false, sweetSpot: false, distanceFromCenter: dist };
     }
 
     const reachRadius =
-      this.difficulty === 'easy' ? 2.15 : this.difficulty === 'normal' ? 1.85 : 1.55;
+      this.difficulty === 'easy' ? 1.72 : this.difficulty === 'normal' ? 1.36 : 1.06;
 
     const hit = dist <= reachRadius;
-    const sweetSpot = hit && dist <= reachRadius * 0.45;
+    const sweetSpot = hit && dist <= reachRadius * 0.42;
     return { hit, sweetSpot, distanceFromCenter: Number(dist.toFixed(2)) };
   }
 }

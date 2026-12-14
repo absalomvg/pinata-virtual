@@ -59,6 +59,7 @@ export const HostView: React.FC = () => {
   const [qrHidden, setQrHidden] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [inStrikeZone, setInStrikeZone] = useState(true);
   const [isDodging, setIsDodging] = useState(false);
   const [callouts, setCallouts] = useState<FloatingCallout[]>([]);
@@ -179,6 +180,8 @@ export const HostView: React.FC = () => {
 
     const onPlayTurnSong = () => {
       audioRef.current?.unlock();
+      setAudioUnlocked(true);
+      audioRef.current?.stopBackgroundMusic();
       const dur = ytPlayerRef.current?.playFromStart() ?? null;
       if (dur) {
         setSongProgress({ currentSec: 0, durationSec: dur });
@@ -301,9 +304,45 @@ export const HostView: React.FC = () => {
     getSocket().emit('game:restart', { roomCode: roomState.code });
   };
 
+  // Manage festive ambient background music:
+  // Plays softly whenever there is NO active YouTube turn song (and piñata isn't broken),
+  // and turns off immediately when the YouTube turn song starts!
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !audioUnlocked || muted) {
+      audio?.stopBackgroundMusic();
+      return;
+    }
+    const isYoutubeTurnPlaying =
+      Boolean(roomState?.turnActive) &&
+      roomState?.turnEndsAt !== null &&
+      roomState?.phase === 'playing';
+    const isBroken = roomState?.phase === 'broken';
+
+    if (isYoutubeTurnPlaying || isBroken) {
+      audio.stopBackgroundMusic();
+    } else {
+      audio.startBackgroundMusic();
+    }
+
+    return () => {
+      // keep playing across minor state updates; cleaned up on unmount below
+    };
+  }, [audioUnlocked, muted, roomState?.turnActive, roomState?.turnEndsAt, roomState?.phase]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      audio?.stopBackgroundMusic();
+      audio?.stopCelebrationMusic();
+    };
+  }, []);
+
   const handleStartTurn = () => {
     if (!roomState) return;
     audioRef.current?.unlock();
+    setAudioUnlocked(true);
+    audioRef.current?.stopBackgroundMusic();
     const knownDuration = ytPlayerRef.current?.playFromStart() ?? undefined;
     setSongProgress(knownDuration ? { currentSec: 0, durationSec: knownDuration } : null);
     getSocket().emit('turn:start', {
@@ -351,6 +390,10 @@ export const HostView: React.FC = () => {
     const next = !muted;
     setMuted(next);
     audioRef.current?.setMuted(next);
+    if (!next) {
+      audioRef.current?.unlock();
+      setAudioUnlocked(true);
+    }
   };
 
   const connectedCount = roomState?.players.filter((p) => p.connected).length ?? 0;
@@ -358,7 +401,10 @@ export const HostView: React.FC = () => {
   return (
     <div
       className="relative w-screen h-dvh overflow-hidden bg-gradient-to-b from-[#0b0716] via-[#170c2b] to-[#110820] select-none"
-      onClick={() => audioRef.current?.unlock()}
+      onClick={() => {
+        audioRef.current?.unlock();
+        if (!audioUnlocked) setAudioUnlocked(true);
+      }}
     >
       {/* Full-bleed 3D Three.js Stage */}
       <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
@@ -450,11 +496,26 @@ export const HostView: React.FC = () => {
 
           <button
             type="button"
-            onClick={toggleMute}
-            className="p-2.5 rounded-2xl bg-[#150c28]/80 border border-white/12 text-white/85 hover:bg-white/15 backdrop-blur-md transition"
-            title={muted ? 'Activar sonido' : 'Silenciar'}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!audioUnlocked) {
+                setMuted(false);
+                audioRef.current?.setMuted(false);
+                audioRef.current?.unlock();
+                setAudioUnlocked(true);
+              } else {
+                toggleMute();
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-2xl border backdrop-blur-md transition text-xs font-bold ${
+              !audioUnlocked && !muted
+                ? 'bg-amber-400/20 border-amber-400/50 text-amber-200 animate-pulse'
+                : 'bg-[#150c28]/80 border-white/12 text-white/85 hover:bg-white/15'
+            }`}
+            title={muted ? 'Activar sonido' : !audioUnlocked ? 'Activar música festiva' : 'Silenciar'}
           >
             {muted ? <VolumeX className="w-5 h-5 text-red-400" /> : <Volume2 className="w-5 h-5" />}
+            {!audioUnlocked && !muted && <span className="hidden sm:inline">Música</span>}
           </button>
         </div>
       </header>

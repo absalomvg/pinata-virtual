@@ -11,6 +11,7 @@ import {
   type TurnMode,
 } from '../../../shared/types';
 import { buildCustomPinataFromImage, fileToDataUrl } from '../lib/imageToPinata';
+import { MobileFeedbackEngine } from '../controller/hapticAudio';
 import { extractYouTubeVideoId } from './YouTubeSongPlayer';
 
 interface PinataGalleryProps {
@@ -78,6 +79,11 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   onClose,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewAudioRef = useRef<MobileFeedbackEngine | null>(null);
+  if (!previewAudioRef.current) {
+    previewAudioRef.current = new MobileFeedbackEngine();
+    previewAudioRef.current.setPreferences({ soundEnabled: true, vibrateEnabled: false });
+  }
   const [customShape, setCustomShape] = useState<CustomPinataShape>(
     config.customData?.shape ?? 'drum',
   );
@@ -410,7 +416,11 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => onUpdateConfig({ defaultSound: opt.id })}
+                  onClick={() => {
+                    onUpdateConfig({ defaultSound: opt.id });
+                    previewAudioRef.current?.unlock();
+                    previewAudioRef.current?.playHitFeedback('hit', opt.id, 0.85);
+                  }}
                   className={`py-2 rounded-xl text-xs font-bold border transition ${
                     config.defaultSound === opt.id
                       ? 'bg-purple-400/20 border-purple-400 text-purple-200'

@@ -2,10 +2,11 @@ services:
   - type: web
     name: pinata-virtual
     runtime: docker
+    branch: main
     plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
-    autoDeploy: true
+    autoDeployTrigger: commit
     envVars:
       - key: NODE_ENV
         value: production

@@ -2,105 +2,114 @@ import { describe, expect, it } from 'vitest';
 import { SwingDetector } from './sensorEngine';
 
 describe('SwingDetector', () => {
-  it('ignores gentle idle handling noise', () => {
+  it('ignores gentle idle handling noise and brief micro-twitches', () => {
     const detector = new SwingDetector({ sensitivity: 'normal' });
-    for (let t = 0; t <= 500; t += 20) {
-      const swing = detector.processSample({
-        alpha: 35,
-        beta: 20,
-        gamma: 18,
-        ax: 1.5,
-        ay: 1.2,
-        az: 0.8,
-        timestamp: t,
-      });
-      expect(swing).toBeNull();
+    for (let t = 0; t <= 400; t += 20) {
+      expect(
+        detector.processSample({
+          alpha: 45,
+          beta: 25,
+          gamma: 20,
+          ax: 2.0,
+          ay: 1.2,
+          az: 0.8,
+          timestamp: t,
+        }),
+      ).toBeNull();
+    }
+
+    // Brief single-sample wrist twitch with no sustained stick arc must be ignored
+    expect(
+      detector.processSample({
+        alpha: 320,
+        beta: 0,
+        gamma: 0,
+        ax: 6,
+        ay: 0,
+        az: 0,
+        timestamp: 500,
+      }),
+    ).toBeNull();
+    for (let t = 520; t <= 660; t += 20) {
+      expect(
+        detector.processSample({
+          alpha: 20,
+          beta: 0,
+          gamma: 0,
+          ax: 1,
+          ay: 0,
+          az: 0,
+          timestamp: t,
+        }),
+      ).toBeNull();
     }
   });
 
-  it('captures true peak power and enforces anti-rebound cooldown', () => {
+  it('captures a sustained full stick-like swing arc and enforces anti-rebound cooldown', () => {
     const detector = new SwingDetector({
       sensitivity: 'normal',
-      cooldownMs: 480,
-      peakWindowMs: 60,
+      cooldownMs: 620,
+      peakWindowMs: 110,
     });
 
-    // Cross threshold at t=100
-    expect(
-      detector.processSample({
-        alpha: 260,
-        beta: 40,
-        gamma: 80,
-        ax: 10,
-        ay: 3,
-        az: 2,
-        timestamp: 100,
-      }),
-    ).toBeNull();
-
-    // Higher peak inside capture window at t=130
-    expect(
-      detector.processSample({
-        alpha: 640,
-        beta: -90,
-        gamma: 160,
-        ax: 26,
+    // Simulate sustained stick swing across ~120ms (60Hz samples)
+    let swing = null;
+    const samples = [
+      { t: 100, alpha: 310, ax: 16 },
+      { t: 120, alpha: 460, ax: 22 },
+      { t: 140, alpha: 640, ax: 29 },
+      { t: 160, alpha: 710, ax: 31 },
+      { t: 180, alpha: 520, ax: 24 },
+      { t: 200, alpha: 380, ax: 17 },
+      { t: 220, alpha: 240, ax: 10 },
+    ];
+    for (const s of samples) {
+      const res = detector.processSample({
+        alpha: s.alpha,
+        beta: -40,
+        gamma: 140,
+        ax: s.ax,
         ay: 4,
         az: 3,
-        timestamp: 130,
-      }),
-    ).toBeNull();
+        timestamp: s.t,
+      });
+      if (res) swing = res;
+    }
 
-    // Emit at end of peak window (t=170)
-    const swing = detector.processSample({
-      alpha: 200,
-      beta: 0,
-      gamma: 20,
-      ax: 8,
-      ay: 0,
-      az: 0,
-      timestamp: 170,
-    });
     expect(swing).not.toBeNull();
-    expect(swing!.power).toBeGreaterThan(0.75);
+    expect(swing!.power).toBeGreaterThan(0.7);
     expect(swing!.dirX).toBeGreaterThan(0);
-    expect(swing!.peakOmega).toBeGreaterThan(600);
+    expect(swing!.peakOmega).toBeGreaterThan(680);
 
-    // Immediate arm rebound at t=300 must be ignored by cooldown
-    expect(
-      detector.processSample({
-        alpha: -520,
+    // Immediate arm rebound during cooldown (t=400..540) must be ignored
+    for (let t = 400; t <= 540; t += 20) {
+      expect(
+        detector.processSample({
+          alpha: -650,
+          beta: 0,
+          gamma: -120,
+          ax: 28,
+          ay: 0,
+          az: 0,
+          timestamp: t,
+        }),
+      ).toBeNull();
+    }
+
+    // After cooldown (> 220 + 620 = 840), another full swing registers cleanly
+    let secondSwing = null;
+    for (let i = 0; i < 7; i++) {
+      const res = detector.processSample({
+        alpha: -560,
         beta: 0,
-        gamma: -100,
-        ax: 22,
-        ay: 0,
-        az: 0,
-        timestamp: 300,
-      }),
-    ).toBeNull();
-
-    // After cooldown (> 170 + 480 = 650), a new swing is detected
-    expect(
-      detector.processSample({
-        alpha: -420,
-        beta: 0,
-        gamma: -120,
-        ax: 19,
-        ay: 0,
-        az: 0,
-        timestamp: 700,
-      }),
-    ).toBeNull();
-
-    const secondSwing = detector.processSample({
-      alpha: -350,
-      beta: 0,
-      gamma: -90,
-      ax: 15,
-      ay: 0,
-      az: 0,
-      timestamp: 780,
-    });
+        gamma: -130,
+        ax: 24,
+        ay: 3,
+        az: 2,
+        timestamp: 900 + i * 20,
+      });
+      if (res) secondSwing = res;
+    }
     expect(secondSwing).not.toBeNull();
     expect(secondSwing!.dirX).toBeLessThan(0);
   });

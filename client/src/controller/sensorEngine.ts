@@ -16,21 +16,58 @@ export interface MotionSample {
 }
 
 interface SensitivityThresholds {
+  /** Minimum angular speed (deg/s) to start tracking a stick swing */
   omegaTrigger: number;
+  /** Minimum linear acceleration (m/s^2) to confirm real arm momentum */
   accelTrigger: number;
+  /** Minimum accumulated angular sweep (degrees) during the swing arc */
+  minSweepDeg: number;
+  /** Minimum peak angular velocity (deg/s) required for a valid strike */
+  minPeakOmega: number;
+  /** Minimum peak linear acceleration (m/s^2) required to avoid gentle wrist twists */
+  minPeakAccel: number;
   omegaMax: number;
   accelMax: number;
 }
 
+/**
+ * Calibrated to require an intentional, full stick-like swinging arc
+ * rather than small wrist flicks or accidental movement.
+ */
 const THRESHOLDS: Record<SensorSensitivity, SensitivityThresholds> = {
-  soft: { omegaTrigger: 145, accelTrigger: 8.5, omegaMax: 580, accelMax: 26 },
-  normal: { omegaTrigger: 195, accelTrigger: 11.5, omegaMax: 720, accelMax: 33 },
-  hard: { omegaTrigger: 290, accelTrigger: 17.0, omegaMax: 900, accelMax: 42 },
+  soft: {
+    omegaTrigger: 210,
+    accelTrigger: 11.0,
+    minSweepDeg: 28,
+    minPeakOmega: 260,
+    minPeakAccel: 10.5,
+    omegaMax: 740,
+    accelMax: 32,
+  },
+  normal: {
+    omegaTrigger: 290,
+    accelTrigger: 15.0,
+    minSweepDeg: 40,
+    minPeakOmega: 350,
+    minPeakAccel: 14.0,
+    omegaMax: 880,
+    accelMax: 40,
+  },
+  hard: {
+    omegaTrigger: 380,
+    accelTrigger: 20.0,
+    minSweepDeg: 52,
+    minPeakOmega: 460,
+    minPeakAccel: 18.5,
+    omegaMax: 1020,
+    accelMax: 48,
+  },
 };
 
 /**
- * Pure gyroscope + accelerometer swing detector with peak capture & anti-rebound cooldown.
- * Easily unit-testable without a physical device.
+ * Pure gyroscope + accelerometer stick-swing detector.
+ * Integrates angular sweep over a sustained window (~115ms) and requires both
+ * strong angular velocity AND linear arm acceleration to register a strike.
  */
 export class SwingDetector {
   private sensitivity: SensorSensitivity;
@@ -40,6 +77,9 @@ export class SwingDetector {
   private lastEmitAt = -Infinity;
   private capturing = false;
   private captureStartAt = 0;
+  private prevSampleAt = 0;
+  private accumulatedSweepDeg = 0;
+  private sustainedActiveMs = 0;
   private peakOmega = 0;
   private peakAccel = 0;
   private peakDirX = 0;
@@ -51,8 +91,8 @@ export class SwingDetector {
     peakWindowMs?: number;
   }) {
     this.sensitivity = options?.sensitivity ?? 'normal';
-    this.cooldownMs = options?.cooldownMs ?? 480;
-    this.peakWindowMs = options?.peakWindowMs ?? 75;
+    this.cooldownMs = options?.cooldownMs ?? 620;
+    this.peakWindowMs = options?.peakWindowMs ?? 115;
   }
 
   setSensitivity(sensitivity: SensorSensitivity): void {
@@ -61,6 +101,8 @@ export class SwingDetector {
 
   reset(): void {
     this.capturing = false;
+    this.accumulatedSweepDeg = 0;
+    this.sustainedActiveMs = 0;
     this.peakOmega = 0;
     this.peakAccel = 0;
   }
@@ -68,6 +110,7 @@ export class SwingDetector {
   processSample(sample: MotionSample): SwingPayload | null {
     const t = sample.timestamp;
     if (t - this.lastEmitAt < this.cooldownMs) {
+      this.prevSampleAt = t;
       return null;
     }
 
@@ -78,16 +121,27 @@ export class SwingDetector {
     const exceeded = omegaMag >= th.omegaTrigger || accelMag >= th.accelTrigger;
 
     if (!this.capturing) {
+      this.prevSampleAt = t;
       if (!exceeded) return null;
       this.capturing = true;
       this.captureStartAt = t;
+      this.accumulatedSweepDeg = 0;
+      this.sustainedActiveMs = 0;
       this.peakOmega = omegaMag;
       this.peakAccel = accelMag;
       this.updateDirection(sample);
       return null;
     }
 
-    // Track true peak during brief capture window (~75ms)
+    const dtMs = Math.max(0, Math.min(60, t - this.prevSampleAt));
+    this.prevSampleAt = t;
+
+    // Integrate angular sweep (degrees) over the swing arc
+    this.accumulatedSweepDeg += (omegaMag * dtMs) / 1000;
+    if (omegaMag >= th.omegaTrigger * 0.72 || accelMag >= th.accelTrigger * 0.72) {
+      this.sustainedActiveMs += dtMs;
+    }
+
     if (omegaMag > this.peakOmega) {
       this.peakOmega = omegaMag;
       this.updateDirection(sample);
@@ -98,17 +152,29 @@ export class SwingDetector {
 
     if (t - this.captureStartAt >= this.peakWindowMs) {
       this.capturing = false;
+
+      // Require a real sustained stick arc (not a brief micro-twitch or pure phone tilt)
+      const validSwing =
+        this.accumulatedSweepDeg >= th.minSweepDeg &&
+        this.sustainedActiveMs >= 55 &&
+        this.peakOmega >= th.minPeakOmega &&
+        this.peakAccel >= th.minPeakAccel;
+
+      if (!validSwing) {
+        return null;
+      }
+
       this.lastEmitAt = t;
 
       const normOmega = Math.max(
         0,
-        (this.peakOmega - th.omegaTrigger * 0.7) / (th.omegaMax - th.omegaTrigger * 0.7),
+        (this.peakOmega - th.minPeakOmega * 0.8) / (th.omegaMax - th.minPeakOmega * 0.8),
       );
       const normAccel = Math.max(
         0,
-        (this.peakAccel - th.accelTrigger * 0.7) / (th.accelMax - th.accelTrigger * 0.7),
+        (this.peakAccel - th.minPeakAccel * 0.8) / (th.accelMax - th.minPeakAccel * 0.8),
       );
-      const rawPower = Math.max(normOmega, normAccel * 0.92);
+      const rawPower = Math.max(normOmega, normAccel * 0.9);
       const power = Number(Math.max(0.28, Math.min(1.0, 0.28 + rawPower * 0.72)).toFixed(2));
 
       return {
@@ -126,8 +192,6 @@ export class SwingDetector {
   }
 
   private updateDirection(sample: MotionSample): void {
-    // Holding phone vertically like a stick:
-    // alpha / gamma drive horizontal swing; beta drives downward/upward chop
     const horizRaw = (sample.alpha * 0.7 + sample.gamma * 0.5) / 360;
     const vertRaw = sample.beta / 360;
     const mag = Math.hypot(horizRaw, vertRaw) || 1;
@@ -156,14 +220,17 @@ export class MobileSensorController {
 
   async start(): Promise<SensorStatus> {
     if (typeof window === 'undefined') return 'unsupported';
-    if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+    if (
+      !window.isSecureContext &&
+      location.hostname !== 'localhost' &&
+      location.hostname !== '127.0.0.1'
+    ) {
       return 'insecure';
     }
     if (typeof DeviceMotionEvent === 'undefined') {
       return 'unsupported';
     }
 
-    // iOS 13+ requires explicit permission call inside a user click/tap gesture
     const DME = DeviceMotionEvent as unknown as {
       requestPermission?: () => Promise<'granted' | 'denied'>;
     };
@@ -200,7 +267,6 @@ export class MobileSensorController {
     const beta = rot?.beta ?? 0;
     const gamma = rot?.gamma ?? 0;
 
-    // Prefer linear acceleration; fall back to high-pass approx from gravity-inclusive accel
     let ax = acc?.x ?? 0;
     let ay = acc?.y ?? 0;
     let az = acc?.z ?? 0;
@@ -209,7 +275,7 @@ export class MobileSensorController {
       ax = Math.max(0, Math.abs(magG - 9.81));
     }
 
-    const level = Math.min(1, Math.hypot(alpha, beta, gamma) / 480);
+    const level = Math.min(1, Math.hypot(alpha, beta, gamma) / 620);
     this.onMotionLevel?.(level);
 
     const swing = this.detector.processSample({
