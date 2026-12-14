@@ -258,6 +258,14 @@ export class MobileSensorController {
     this.detector.reset();
   }
 
+  /** Re-binds devicemotion listener after mobile screen unlock / foreground resume */
+  refreshListener(): void {
+    if (!this.listening || typeof window === 'undefined') return;
+    window.removeEventListener('devicemotion', this.handleMotion);
+    window.addEventListener('devicemotion', this.handleMotion, { passive: true });
+    this.detector.reset();
+  }
+
   private handleMotion = (event: DeviceMotionEvent): void => {
     const rot = event.rotationRate;
     const acc = event.acceleration;

@@ -138,4 +138,46 @@ describe('RoomManager', () => {
     expect(restarted.damageStage).toBe(0);
     expect(restarted.players.length).toBe(2);
   });
+
+  it('restores a player cleanly after screen-lock disconnect and reconnect', () => {
+    const manager = new RoomManager({ rng: () => 0 });
+    const created = manager.createRoom('host-1');
+    const joined = manager.joinPlayer(created.code, 'sock-a', 'Carlos', '#F24E1E');
+    expect(joined.ok).toBe(true);
+    if (!joined.ok) return;
+
+    // Phone locks screen -> socket disconnects
+    const disc = manager.disconnectSocket('sock-a');
+    expect(disc).not.toBeNull();
+    expect(disc!.state.activePlayerId).toBeNull();
+
+    // Phone unlocks -> reconnects with new socket id & existingPlayerId
+    const rejoined = manager.joinPlayer(
+      created.code,
+      'sock-b',
+      'Carlos',
+      '#F24E1E',
+      joined.playerId,
+    );
+    expect(rejoined.ok).toBe(true);
+    if (!rejoined.ok) return;
+    expect(rejoined.playerId).toBe(joined.playerId);
+    expect(rejoined.state.players.length).toBe(1);
+    expect(rejoined.state.players[0].connected).toBe(true);
+    expect(rejoined.state.activePlayerId).toBe(joined.playerId);
+
+    // Can immediately start turn and swing again
+    const started = manager.startTurn(created.code, 35);
+    expect(started?.turnActive).toBe(true);
+    const swing = manager.registerSwing(created.code, joined.playerId, {
+      power: 0.85,
+      dirX: 0.6,
+      dirY: 0,
+      peakOmega: 540,
+      peakAccel: 24,
+      source: 'gyro',
+      timestamp: 1000,
+    });
+    expect(swing.ok).toBe(true);
+  });
 });

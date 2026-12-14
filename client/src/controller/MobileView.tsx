@@ -9,9 +9,11 @@ import {
   ShieldAlert,
   Smartphone,
   Sparkles,
+  Sun,
   Vibrate,
   Volume2,
   VolumeX,
+  WifiOff,
   Zap,
 } from 'lucide-react';
 import {
@@ -29,6 +31,7 @@ import {
   type SensorSensitivity,
   type SensorStatus,
 } from './sensorEngine';
+import { ScreenWakeLockManager } from './wakeLock';
 
 interface MobileViewProps {
   initialRoomCode: string;
@@ -61,14 +64,26 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   const [lastOutcome, setLastOutcome] = useState<HitResultPayload | null>(null);
   const [flashColor, setFlashColor] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
+  const [socketConnected, setSocketConnected] = useState(() => getSocket().connected);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
 
   const feedbackRef = useRef<MobileFeedbackEngine | null>(null);
   const sensorRef = useRef<MobileSensorController | null>(null);
+  const wakeLockRef = useRef<ScreenWakeLockManager | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const prevIsMyTurnRef = useRef(false);
+  const sessionRef = useRef<{
+    roomCode: string;
+    playerId: string;
+    name: string;
+    color: string;
+  } | null>(null);
 
   if (!feedbackRef.current) {
     feedbackRef.current = new MobileFeedbackEngine();
+  }
+  if (!wakeLockRef.current) {
+    wakeLockRef.current = new ScreenWakeLockManager((active) => setWakeLockActive(active));
   }
 
   const isSelectedNext = useMemo(() => {
@@ -143,12 +158,75 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
     prevIsMyTurnRef.current = isMyTurn;
   }, [isMyTurn]);
 
-  // Socket listeners
+  // Socket listeners + automatic resync when phone unlocks / reconnects
   useEffect(() => {
     const socket = getSocket();
 
+    const syncSession = () => {
+      const sess = sessionRef.current;
+      if (!sess || !socket.connected) return;
+      socket.emit(
+        'player:join',
+        {
+          roomCode: sess.roomCode,
+          name: sess.name,
+          color: sess.color,
+          existingPlayerId: sess.playerId,
+        },
+        (ack: JoinPlayerAck) => {
+          if (!ack?.ok || !ack.state || !ack.playerId) {
+            // Room no longer exists (e.g., host restarted) -> return cleanly to Join screen
+            sessionRef.current = null;
+            void wakeLockRef.current?.disable();
+            sensorRef.current?.stop();
+            setSensorStatus('idle');
+            setPlayerId(null);
+            setRoomState(null);
+            setJoinError(
+              ack?.error || 'La sala anterior se cerró. Escanea el QR nuevamente para entrar.',
+            );
+            return;
+          }
+          sessionRef.current = { ...sess, playerId: ack.playerId };
+          setPlayerId(ack.playerId);
+          setRoomState(ack.state);
+        },
+      );
+    };
+
+    const onConnect = () => {
+      setSocketConnected(true);
+      syncSession();
+    };
+
+    const onDisconnect = () => {
+      setSocketConnected(false);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && sessionRef.current) {
+        sensorRef.current?.refreshListener();
+        if (socket.connected) {
+          syncSession();
+        } else {
+          socket.connect();
+        }
+      }
+    };
+
     const onRoomState = (next: RoomState) => {
       setRoomState(next);
+      // If this player was removed by the host, cleanly exit to join screen
+      const sess = sessionRef.current;
+      if (sess && !next.players.some((p) => p.id === sess.playerId)) {
+        sessionRef.current = null;
+        void wakeLockRef.current?.disable();
+        sensorRef.current?.stop();
+        setSensorStatus('idle');
+        setPlayerId(null);
+        setRoomState(null);
+        setJoinError('Saliste de la lista de participantes. Puedes volver a entrar cuando gustes.');
+      }
     };
 
     const onHitResult = (result: HitResultPayload) => {
@@ -173,21 +251,29 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
       setLastOutcome(null);
     };
 
+    setSocketConnected(socket.connected);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
     socket.on('room:state', onRoomState);
     socket.on('pinata:hit_result', onHitResult);
     socket.on('game:restarted', onRestarted);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
       socket.off('room:state', onRoomState);
       socket.off('pinata:hit_result', onHitResult);
       socket.off('game:restarted', onRestarted);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [playerId, feedbackSound]);
 
-  // Cleanup sensors on unmount
+  // Cleanup sensors & wake lock on unmount
   useEffect(() => {
     return () => {
       sensorRef.current?.stop();
+      void wakeLockRef.current?.disable();
     };
   }, []);
 
@@ -224,14 +310,18 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
     setJoining(true);
     setJoinError(null);
 
-    // Must request iOS sensor permission & unlock audio directly inside user tap!
+    // Must request iOS sensor permission, wake lock & unlock audio directly inside user tap!
     await activateSensors();
+    void wakeLockRef.current?.enable();
 
     const cleanName = name.trim() || `Jugador ${Math.floor(10 + Math.random() * 89)}`;
     localStorage.setItem('pinata_player_name', cleanName);
     localStorage.setItem('pinata_player_color', color);
 
     const socket = getSocket();
+    if (!socket.connected) {
+      socket.connect();
+    }
     socket.emit(
       'player:join',
       {
@@ -243,9 +333,16 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
       (ack: JoinPlayerAck) => {
         setJoining(false);
         if (!ack?.ok || !ack.state || !ack.playerId) {
+          void wakeLockRef.current?.disable();
           setJoinError(ack?.error || 'No pudimos conectarte a la sala.');
           return;
         }
+        sessionRef.current = {
+          roomCode: ack.state.code,
+          playerId: ack.playerId,
+          name: cleanName,
+          color,
+        };
         setPlayerId(ack.playerId);
         setRoomState(ack.state);
         setFeedbackSound(ack.state.config.defaultSound);
@@ -262,8 +359,11 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   const handleStartMyTurn = () => {
     if (!roomState) return;
     feedbackRef.current?.unlock();
+    void wakeLockRef.current?.enable();
     if (sensorStatus !== 'active') {
       void activateSensors();
+    } else {
+      sensorRef.current?.refreshListener();
     }
     getSocket().emit('turn:start', {
       roomCode: roomState.code,
@@ -278,6 +378,8 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
         playerId,
       });
     }
+    sessionRef.current = null;
+    void wakeLockRef.current?.disable();
     sensorRef.current?.stop();
     setSensorStatus('idle');
     setPlayerId(null);
@@ -356,7 +458,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                Tu Nombre / Apodo
+                Tu Nombre
               </label>
               <input
                 type="text"
@@ -473,8 +575,15 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
             className="w-3.5 h-3.5 rounded-full shrink-0"
             style={{ backgroundColor: color }}
           />
-          <span className="text-xs font-bold truncate max-w-[115px]">{name}</span>
+          <span className="text-xs font-bold truncate max-w-[100px]">{name}</span>
           <span className="text-[10px] font-mono text-white/50">#{roomState.code}</span>
+          {!socketConnected ? (
+            <WifiOff className="w-3.5 h-3.5 text-red-400 animate-pulse" />
+          ) : wakeLockActive ? (
+            <span title="Pantalla encendida activa">
+              <Sun className="w-3.5 h-3.5 text-amber-300" />
+            </span>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-1.5">

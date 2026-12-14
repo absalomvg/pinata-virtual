@@ -236,11 +236,19 @@ export const HostView: React.FC = () => {
       setRoomState(next);
     };
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (socket.connected) createOrRejoin();
+        else socket.connect();
+      }
+    };
+
     socket.on('room:state', onRoomState);
     socket.on('host:evaluate_swing', onEvaluateSwing);
     socket.on('host:play_turn_song', onPlayTurnSong);
     socket.on('pinata:hit_result', onHitResult);
     socket.on('game:restarted', onRestarted);
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       socket.off('connect', createOrRejoin);
@@ -249,6 +257,7 @@ export const HostView: React.FC = () => {
       socket.off('host:play_turn_song', onPlayTurnSong);
       socket.off('pinata:hit_result', onHitResult);
       socket.off('game:restarted', onRestarted);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [pushCallout]);
 

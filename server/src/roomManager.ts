@@ -178,6 +178,14 @@ export class RoomManager {
         if (!room.players[room.activePlayerIndex]?.connected) {
           room.activePlayerIndex = room.players.indexOf(existing);
         }
+        if (room.phase === 'lobby') {
+          room.phase = 'playing';
+        }
+        if (room.config.continuousMode && room.phase === 'playing' && !room.turnActive) {
+          room.turnActive = true;
+          room.turnStartedAt = Date.now();
+          room.turnEndsAt = null;
+        }
         return { ok: true, playerId: existing.id, state: this.toPublicState(room) };
       }
     }
