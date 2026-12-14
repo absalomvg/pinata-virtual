@@ -1,0 +1,540 @@
+import crypto from 'node:crypto';
+import {
+  DEFAULT_PINATA_CONFIG,
+  type DurabilityPreset,
+  type HitOutcome,
+  type HitResultPayload,
+  type HostSwingEvaluation,
+  type PinataConfig,
+  type PlayerInfo,
+  type RoomState,
+  type RoundStats,
+  type ServerSwingEvent,
+  type SwingPayload,
+} from '../../shared/types.js';
+
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+interface PlayerInternal extends PlayerInfo {
+  socketId: string | null;
+}
+
+interface PendingSwing {
+  swingId: string;
+  playerId: string;
+  playerName: string;
+  playerColor: string;
+  swing: SwingPayload;
+  createdAt: number;
+}
+
+interface RoomInternal {
+  code: string;
+  hostSocketId: string;
+  phase: 'lobby' | 'playing' | 'broken';
+  config: PinataConfig;
+  players: PlayerInternal[];
+  activePlayerIndex: number;
+  swingsLeftInTurn: number;
+  turnEndsAt: number | null;
+  maxHp: number;
+  currentHp: number;
+  totalHitsReceived: number;
+  stats: RoundStats;
+  pendingSwings: Map<string, PendingSwing>;
+  lastActivityAt: number;
+}
+
+export function rollDurabilityHp(preset: DurabilityPreset, rng: () => number = Math.random): number {
+  const ranges: Record<DurabilityPreset, [number, number]> = {
+    quick: [9, 15],
+    classic: [16, 27],
+    epic: [26, 40],
+  };
+  const [min, max] = ranges[preset] ?? ranges.classic;
+  return Number((min + rng() * (max - min)).toFixed(2));
+}
+
+export function computeDamageStage(currentHp: number, maxHp: number): 0 | 1 | 2 | 3 | 4 {
+  if (currentHp <= 0) return 4;
+  const ratio = currentHp / Math.max(0.01, maxHp);
+  if (ratio <= 0.28) return 3;
+  if (ratio <= 0.58) return 2;
+  if (ratio <= 0.84) return 1;
+  return 0;
+}
+
+function emptyStats(): RoundStats {
+  return {
+    totalSwings: 0,
+    totalHits: 0,
+    totalMisses: 0,
+    breakerPlayerId: null,
+    breakerName: null,
+    strongestHitPlayer: null,
+    strongestHitPower: 0,
+    startedAt: null,
+    brokenAt: null,
+  };
+}
+
+export class RoomManager {
+  private rooms = new Map<string, RoomInternal>();
+  private rng: () => number;
+  private aiStylizeAvailable: boolean;
+
+  constructor(options?: { rng?: () => number; aiStylizeAvailable?: boolean }) {
+    this.rng = options?.rng ?? Math.random;
+    this.aiStylizeAvailable = options?.aiStylizeAvailable ?? false;
+  }
+
+  private generateCode(): string {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += ROOM_ALPHABET[Math.floor(this.rng() * ROOM_ALPHABET.length)];
+      }
+      if (!this.rooms.has(code)) return code;
+    }
+    return crypto.randomBytes(2).toString('hex').toUpperCase();
+  }
+
+  createRoom(hostSocketId: string, initialConfig?: Partial<PinataConfig>): RoomState {
+    const code = this.generateCode();
+    const config: PinataConfig = { ...DEFAULT_PINATA_CONFIG, ...initialConfig };
+    const maxHp = rollDurabilityHp(config.durability, this.rng);
+    const room: RoomInternal = {
+      code,
+      hostSocketId,
+      phase: 'lobby',
+      config,
+      players: [],
+      activePlayerIndex: 0,
+      swingsLeftInTurn: config.swingsPerTurn,
+      turnEndsAt: null,
+      maxHp,
+      currentHp: maxHp,
+      totalHitsReceived: 0,
+      stats: emptyStats(),
+      pendingSwings: new Map(),
+      lastActivityAt: Date.now(),
+    };
+    this.rooms.set(code, room);
+    return this.toPublicState(room);
+  }
+
+  getRoomState(code: string): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    return room ? this.toPublicState(room) : null;
+  }
+
+  getHostSocketId(code: string): string | null {
+    return this.rooms.get(code.toUpperCase())?.hostSocketId ?? null;
+  }
+
+  getPlayerSocketId(code: string, playerId: string): string | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return null;
+    return room.players.find((p) => p.id === playerId)?.socketId ?? null;
+  }
+
+  rebindHost(code: string, hostSocketId: string): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return null;
+    room.hostSocketId = hostSocketId;
+    room.lastActivityAt = Date.now();
+    return this.toPublicState(room);
+  }
+
+  joinPlayer(
+    rawCode: string,
+    socketId: string,
+    name: string,
+    color: string,
+    existingPlayerId?: string,
+  ): { ok: true; playerId: string; state: RoomState } | { ok: false; error: string } {
+    const code = rawCode.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) {
+      return { ok: false, error: 'Sala no encontrada. Verifica el código o vuelve a escanear el QR.' };
+    }
+
+    const cleanName = name.trim().slice(0, 18) || 'Jugador';
+    room.lastActivityAt = Date.now();
+
+    if (existingPlayerId) {
+      const existing = room.players.find((p) => p.id === existingPlayerId);
+      if (existing) {
+        existing.socketId = socketId;
+        existing.connected = true;
+        existing.name = cleanName;
+        existing.color = color || existing.color;
+        if (room.phase === 'lobby') {
+          this.startPlaying(room);
+        }
+        return { ok: true, playerId: existing.id, state: this.toPublicState(room) };
+      }
+    }
+
+    const playerId = crypto.randomUUID().slice(0, 8);
+    const player: PlayerInternal = {
+      id: playerId,
+      socketId,
+      name: cleanName,
+      color: color || '#F24E1E',
+      connected: true,
+      hits: 0,
+      misses: 0,
+      bestPower: 0,
+      totalDamage: 0,
+      joinedAt: Date.now(),
+    };
+    room.players.push(player);
+
+    // If this is the first connected player or no active player is connected, activate them
+    if (room.players.length === 1 || !room.players[room.activePlayerIndex]?.connected) {
+      room.activePlayerIndex = room.players.length - 1;
+      room.swingsLeftInTurn = room.config.swingsPerTurn;
+      this.refreshTurnTimer(room);
+    }
+
+    if (room.phase === 'lobby') {
+      this.startPlaying(room);
+    }
+
+    return { ok: true, playerId, state: this.toPublicState(room) };
+  }
+
+  disconnectSocket(socketId: string): { roomCode: string; state: RoomState; isHost: boolean } | null {
+    for (const room of this.rooms.values()) {
+      if (room.hostSocketId === socketId) {
+        room.lastActivityAt = Date.now();
+        return { roomCode: room.code, state: this.toPublicState(room), isHost: true };
+      }
+      const idx = room.players.findIndex((p) => p.socketId === socketId);
+      if (idx !== -1) {
+        room.players[idx].connected = false;
+        room.players[idx].socketId = null;
+        room.lastActivityAt = Date.now();
+        if (idx === room.activePlayerIndex && room.phase === 'playing') {
+          this.selectNextConnectedPlayer(room);
+        }
+        return { roomCode: room.code, state: this.toPublicState(room), isHost: false };
+      }
+    }
+    return null;
+  }
+
+  updateConfig(code: string, patch: Partial<PinataConfig>): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return null;
+
+    const durabilityChanged = patch.durability && patch.durability !== room.config.durability;
+    const presetChanged = patch.presetId && patch.presetId !== room.config.presetId;
+
+    room.config = { ...room.config, ...patch };
+    room.lastActivityAt = Date.now();
+
+    if (durabilityChanged || (presetChanged && room.totalHitsReceived === 0)) {
+      const nextMax = rollDurabilityHp(room.config.durability, this.rng);
+      room.maxHp = nextMax;
+      room.currentHp = nextMax;
+    }
+    if (patch.swingsPerTurn && room.swingsLeftInTurn > patch.swingsPerTurn) {
+      room.swingsLeftInTurn = patch.swingsPerTurn;
+    }
+
+    return this.toPublicState(room);
+  }
+
+  registerSwing(
+    code: string,
+    playerId: string,
+    swing: SwingPayload,
+  ): { ok: true; event: ServerSwingEvent } | { ok: false; reason: string } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, reason: 'Sala inexistente' };
+    if (room.phase === 'broken') return { ok: false, reason: 'La piñata ya se rompió' };
+
+    const isHostTest = playerId === 'host-demo';
+    let playerName = 'Anfitrión';
+    let playerColor = '#F24E1E';
+
+    if (!isHostTest) {
+      const activePlayer = room.players[room.activePlayerIndex];
+      if (!activePlayer || activePlayer.id !== playerId) {
+        return { ok: false, reason: 'Aún no es tu turno' };
+      }
+      playerName = activePlayer.name;
+      playerColor = activePlayer.color;
+    }
+
+    if (room.phase === 'lobby') {
+      this.startPlaying(room);
+    }
+
+    const clampedPower = Math.max(0.25, Math.min(1, Number(swing.power) || 0.5));
+    const swingId = crypto.randomUUID().slice(0, 10);
+    const normalizedSwing: SwingPayload = {
+      ...swing,
+      power: clampedPower,
+      dirX: Math.max(-1, Math.min(1, Number(swing.dirX) || 0)),
+      dirY: Math.max(-1, Math.min(1, Number(swing.dirY) || 0)),
+    };
+
+    const pending: PendingSwing = {
+      swingId,
+      playerId,
+      playerName,
+      playerColor,
+      swing: normalizedSwing,
+      createdAt: Date.now(),
+    };
+    room.pendingSwings.set(swingId, pending);
+    room.lastActivityAt = Date.now();
+
+    return {
+      ok: true,
+      event: {
+        swingId,
+        playerId,
+        playerName,
+        playerColor,
+        swing: normalizedSwing,
+      },
+    };
+  }
+
+  resolveSwingEvaluation(
+    code: string,
+    evaluation: HostSwingEvaluation,
+  ): { result: HitResultPayload; state: RoomState } | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return null;
+
+    const pending = room.pendingSwings.get(evaluation.swingId);
+    if (!pending) return null;
+    room.pendingSwings.delete(evaluation.swingId);
+
+    if (room.phase === 'broken') return null;
+
+    const power = Math.max(0.25, Math.min(1, evaluation.power || pending.swing.power));
+    const player = room.players.find((p) => p.id === pending.playerId);
+
+    room.stats.totalSwings += 1;
+    if (!room.stats.startedAt) room.stats.startedAt = Date.now();
+
+    let outcome: HitOutcome = 'miss';
+    let damage = 0;
+
+    if (evaluation.hit) {
+      const baseDamage = 0.65 + power * 0.85;
+      const critical = evaluation.sweetSpot || power >= 0.86;
+      damage = Number((critical ? baseDamage * 1.32 : baseDamage).toFixed(2));
+      room.currentHp = Math.max(0, Number((room.currentHp - damage).toFixed(2)));
+      room.totalHitsReceived += 1;
+      room.stats.totalHits += 1;
+
+      if (player) {
+        player.hits += 1;
+        player.totalDamage = Number((player.totalDamage + damage).toFixed(2));
+        if (power > player.bestPower) player.bestPower = power;
+      }
+
+      if (power > room.stats.strongestHitPower) {
+        room.stats.strongestHitPower = Number(power.toFixed(2));
+        room.stats.strongestHitPlayer = pending.playerName;
+      }
+
+      if (room.currentHp <= 0) {
+        outcome = 'break';
+        room.phase = 'broken';
+        room.turnEndsAt = null;
+        room.stats.breakerPlayerId = pending.playerId;
+        room.stats.breakerName = pending.playerName;
+        room.stats.brokenAt = Date.now();
+      } else {
+        outcome = critical ? 'critical' : 'hit';
+      }
+    } else {
+      room.stats.totalMisses += 1;
+      if (player) {
+        player.misses += 1;
+      }
+    }
+
+    // Update turn counter for real players
+    if (room.phase === 'playing' && player) {
+      room.swingsLeftInTurn = Math.max(0, room.swingsLeftInTurn - 1);
+      if (room.swingsLeftInTurn <= 0) {
+        this.advanceTurnInternal(room);
+      }
+    }
+
+    const damageStage = computeDamageStage(room.currentHp, room.maxHp);
+    const result: HitResultPayload = {
+      swingId: pending.swingId,
+      playerId: pending.playerId,
+      playerName: pending.playerName,
+      playerColor: pending.playerColor,
+      outcome,
+      damage,
+      damageStage,
+      power,
+      dirX: pending.swing.dirX,
+      dirY: pending.swing.dirY,
+      swingsLeftInTurn: room.swingsLeftInTurn,
+    };
+
+    room.lastActivityAt = Date.now();
+    return { result, state: this.toPublicState(room) };
+  }
+
+  advanceTurn(code: string): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || room.phase !== 'playing') return null;
+    this.advanceTurnInternal(room);
+    return this.toPublicState(room);
+  }
+
+  restartRound(code: string, configPatch?: Partial<PinataConfig>): RoomState | null {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return null;
+
+    if (configPatch) {
+      room.config = { ...room.config, ...configPatch };
+    }
+
+    const maxHp = rollDurabilityHp(room.config.durability, this.rng);
+    room.maxHp = maxHp;
+    room.currentHp = maxHp;
+    room.totalHitsReceived = 0;
+    room.pendingSwings.clear();
+    room.stats = emptyStats();
+
+    for (const p of room.players) {
+      p.hits = 0;
+      p.misses = 0;
+      p.bestPower = 0;
+      p.totalDamage = 0;
+    }
+
+    const hasConnected = room.players.some((p) => p.connected);
+    room.phase = hasConnected ? 'playing' : 'lobby';
+    room.swingsLeftInTurn = room.config.swingsPerTurn;
+    if (hasConnected) {
+      this.selectNextConnectedPlayer(room);
+      room.stats.startedAt = Date.now();
+    } else {
+      room.turnEndsAt = null;
+    }
+
+    room.lastActivityAt = Date.now();
+    return this.toPublicState(room);
+  }
+
+  tickTimers(now: number = Date.now()): Array<{ code: string; state: RoomState }> {
+    const updated: Array<{ code: string; state: RoomState }> = [];
+    for (const room of this.rooms.values()) {
+      // Expire stale pending swings (> 5s)
+      for (const [id, pending] of room.pendingSwings.entries()) {
+        if (now - pending.createdAt > 5000) {
+          room.pendingSwings.delete(id);
+        }
+      }
+
+      if (
+        room.phase === 'playing' &&
+        room.config.turnMode === 'queue' &&
+        room.turnEndsAt !== null &&
+        now >= room.turnEndsAt
+      ) {
+        const connectedCount = room.players.filter((p) => p.connected).length;
+        if (connectedCount >= 2) {
+          this.advanceTurnInternal(room);
+          updated.push({ code: room.code, state: this.toPublicState(room) });
+        } else {
+          // Single player: smoothly extend timer
+          this.refreshTurnTimer(room, now);
+        }
+      }
+    }
+    return updated;
+  }
+
+  cleanupInactiveRooms(maxAgeMs: number = 2 * 60 * 60 * 1000, now: number = Date.now()): number {
+    let removed = 0;
+    for (const [code, room] of this.rooms.entries()) {
+      if (now - room.lastActivityAt > maxAgeMs) {
+        this.rooms.delete(code);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  private startPlaying(room: RoomInternal): void {
+    room.phase = 'playing';
+    if (!room.stats.startedAt) {
+      room.stats.startedAt = Date.now();
+    }
+    room.swingsLeftInTurn = room.config.swingsPerTurn;
+    this.refreshTurnTimer(room);
+  }
+
+  private advanceTurnInternal(room: RoomInternal): void {
+    room.swingsLeftInTurn = room.config.swingsPerTurn;
+    if (room.config.turnMode === 'queue') {
+      this.selectNextConnectedPlayer(room);
+    } else {
+      this.refreshTurnTimer(room);
+    }
+  }
+
+  private selectNextConnectedPlayer(room: RoomInternal): void {
+    const n = room.players.length;
+    if (n === 0) {
+      room.activePlayerIndex = 0;
+      room.turnEndsAt = null;
+      return;
+    }
+    for (let offset = 1; offset <= n; offset++) {
+      const idx = (room.activePlayerIndex + offset) % n;
+      if (room.players[idx].connected) {
+        room.activePlayerIndex = idx;
+        room.swingsLeftInTurn = room.config.swingsPerTurn;
+        this.refreshTurnTimer(room);
+        return;
+      }
+    }
+    room.turnEndsAt = null;
+  }
+
+  private refreshTurnTimer(room: RoomInternal, now: number = Date.now()): void {
+    const connectedCount = room.players.filter((p) => p.connected).length;
+    if (connectedCount > 0 && room.phase === 'playing') {
+      room.turnEndsAt = now + room.config.turnSeconds * 1000;
+    } else {
+      room.turnEndsAt = null;
+    }
+  }
+
+  private toPublicState(room: RoomInternal): RoomState {
+    const active = room.players[room.activePlayerIndex];
+    const activePlayerId = active && active.connected ? active.id : null;
+    return {
+      code: room.code,
+      phase: room.phase,
+      config: room.config,
+      players: room.players.map(({ socketId: _s, ...pub }) => pub),
+      activePlayerIndex: room.activePlayerIndex,
+      activePlayerId,
+      swingsLeftInTurn: room.swingsLeftInTurn,
+      turnEndsAt: room.turnEndsAt,
+      damageStage: computeDamageStage(room.currentHp, room.maxHp),
+      totalHitsReceived: room.totalHitsReceived,
+      stats: { ...room.stats },
+      aiStylizeAvailable: this.aiStylizeAvailable,
+    };
+  }
+}

@@ -1,0 +1,168 @@
+export type PinataPresetId = 'figma' | 'star7' | 'burrito' | 'taco' | 'heart' | 'custom';
+
+export type CustomPinataShape = 'drum' | 'silhouette' | 'star_badge' | 'heart';
+
+export type EvasionDifficulty = 'off' | 'easy' | 'normal' | 'hard';
+
+export type DurabilityPreset = 'quick' | 'classic' | 'epic';
+
+export type TurnMode = 'queue' | 'pass_phone';
+
+export type FeedbackSound = 'boxing_bell' | 'wood_whack' | 'cartoon_bonk';
+
+export type GamePhase = 'lobby' | 'playing' | 'broken';
+
+export type HitOutcome = 'hit' | 'critical' | 'miss' | 'break';
+
+export interface CustomPinataData {
+  /** Data URL (PNG/JPEG) of the processed or uploaded image */
+  imageDataUrl: string;
+  /** Extracted palette (3-5 hex colors) for drum sides and hanging streamers */
+  palette: string[];
+  /** Shape for the extruded 3D body */
+  shape: CustomPinataShape;
+  /** Optional crepe paper overlay intensity (0-1) */
+  crepeIntensity: number;
+  /** Display name */
+  label: string;
+}
+
+export interface PinataConfig {
+  presetId: PinataPresetId;
+  evasion: EvasionDifficulty;
+  durability: DurabilityPreset;
+  turnMode: TurnMode;
+  swingsPerTurn: number;
+  turnSeconds: number;
+  defaultSound: FeedbackSound;
+  customData?: CustomPinataData | null;
+}
+
+export interface PlayerInfo {
+  id: string;
+  name: string;
+  color: string;
+  connected: boolean;
+  hits: number;
+  misses: number;
+  bestPower: number;
+  totalDamage: number;
+  joinedAt: number;
+}
+
+export interface RoundStats {
+  totalSwings: number;
+  totalHits: number;
+  totalMisses: number;
+  breakerPlayerId: string | null;
+  breakerName: string | null;
+  strongestHitPlayer: string | null;
+  strongestHitPower: number;
+  startedAt: number | null;
+  brokenAt: number | null;
+}
+
+export interface RoomState {
+  code: string;
+  phase: GamePhase;
+  config: PinataConfig;
+  players: PlayerInfo[];
+  activePlayerIndex: number;
+  activePlayerId: string | null;
+  swingsLeftInTurn: number;
+  turnEndsAt: number | null;
+  /** Visual damage stage 0 (intact) -> 3 (cracked) -> 4 (broken) */
+  damageStage: 0 | 1 | 2 | 3 | 4;
+  /** Approximate integrity bucket for subtle UI hints without spoiling exact hit count */
+  totalHitsReceived: number;
+  stats: RoundStats;
+  aiStylizeAvailable: boolean;
+}
+
+export interface SwingPayload {
+  /** Normalized swing power from 0.25 to 1.0 */
+  power: number;
+  /** Horizontal swing direction (-1 left, +1 right) */
+  dirX: number;
+  /** Vertical swing direction (-1 down, +1 up) */
+  dirY: number;
+  /** Peak angular velocity in deg/s */
+  peakOmega: number;
+  /** Peak linear acceleration in m/s^2 */
+  peakAccel: number;
+  /** Input source */
+  source: 'gyro' | 'touch' | 'keyboard';
+  timestamp: number;
+}
+
+export interface ServerSwingEvent {
+  swingId: string;
+  playerId: string;
+  playerName: string;
+  playerColor: string;
+  swing: SwingPayload;
+}
+
+export interface HostSwingEvaluation {
+  swingId: string;
+  playerId: string;
+  hit: boolean;
+  /** Bonus multiplier when hitting dead center / sweet spot */
+  sweetSpot: boolean;
+  power: number;
+}
+
+export interface HitResultPayload {
+  swingId: string;
+  playerId: string;
+  playerName: string;
+  playerColor: string;
+  outcome: HitOutcome;
+  damage: number;
+  damageStage: 0 | 1 | 2 | 3 | 4;
+  power: number;
+  dirX: number;
+  dirY: number;
+  swingsLeftInTurn: number;
+}
+
+export interface JoinPlayerPayload {
+  roomCode: string;
+  name: string;
+  color: string;
+  existingPlayerId?: string;
+}
+
+export interface JoinPlayerAck {
+  ok: boolean;
+  error?: string;
+  playerId?: string;
+  state?: RoomState;
+}
+
+export interface CreateRoomAck {
+  ok: boolean;
+  roomCode?: string;
+  state?: RoomState;
+}
+
+export const DEFAULT_PINATA_CONFIG: PinataConfig = {
+  presetId: 'figma',
+  evasion: 'normal',
+  durability: 'classic',
+  turnMode: 'queue',
+  swingsPerTurn: 5,
+  turnSeconds: 25,
+  defaultSound: 'boxing_bell',
+  customData: null,
+};
+
+export const STICK_COLORS = [
+  '#F24E1E', // Figma Orange
+  '#A259FF', // Figma Purple
+  '#1ABCFE', // Figma Blue
+  '#0ACF83', // Figma Green
+  '#FF7262', // Figma Coral
+  '#FACC15', // Fiesta Yellow
+  '#EC4899', // Mexican Pink
+];
