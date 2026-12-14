@@ -100,6 +100,18 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
     return roomState.players.find((p) => p.id === roomState.activePlayerId)?.name ?? null;
   }, [roomState]);
 
+  const secondsRemaining = useMemo(() => {
+    if (!roomState?.turnEndsAt || !roomState.turnActive) return null;
+    return Math.max(0, Math.ceil((roomState.turnEndsAt - clockNow) / 1000));
+  }, [roomState?.turnEndsAt, roomState?.turnActive, clockNow]);
+
+  const songProgressPct = useMemo(() => {
+    if (!roomState?.turnStartedAt || !roomState.turnEndsAt || !roomState.turnActive) return 0;
+    const total = Math.max(1000, roomState.turnEndsAt - roomState.turnStartedAt);
+    const elapsed = Math.max(0, clockNow - roomState.turnStartedAt);
+    return Math.min(100, (elapsed / total) * 100);
+  }, [roomState?.turnStartedAt, roomState?.turnEndsAt, roomState?.turnActive, clockNow]);
+
   const sendSwingRef = useRef<(swing: SwingPayload) => void>(() => {});
   sendSwingRef.current = (swing: SwingPayload) => {
     if (!roomState || !playerId || roomState.phase !== 'playing') return;
@@ -177,12 +189,20 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
     };
   }, []);
 
+  const lastMeterUpdateRef = useRef(0);
+
   const activateSensors = async () => {
     feedbackRef.current?.unlock();
     if (!sensorRef.current) {
       sensorRef.current = new MobileSensorController({
         onSwing: (swing) => sendSwingRef.current(swing),
-        onMotionLevel: (lvl) => setMotionLevel(lvl),
+        onMotionLevel: (lvl) => {
+          const now = performance.now();
+          if (now - lastMeterUpdateRef.current >= 80) {
+            lastMeterUpdateRef.current = now;
+            setMotionLevel(lvl);
+          }
+        },
       });
       sensorRef.current.setSensitivity(sensitivity);
     }
@@ -388,18 +408,6 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
       </div>
     );
   }
-
-  const secondsRemaining = useMemo(() => {
-    if (!roomState?.turnEndsAt || !roomState.turnActive) return null;
-    return Math.max(0, Math.ceil((roomState.turnEndsAt - clockNow) / 1000));
-  }, [roomState?.turnEndsAt, roomState?.turnActive, clockNow]);
-
-  const songProgressPct = useMemo(() => {
-    if (!roomState?.turnStartedAt || !roomState.turnEndsAt || !roomState.turnActive) return 0;
-    const total = Math.max(1000, roomState.turnEndsAt - roomState.turnStartedAt);
-    const elapsed = Math.max(0, clockNow - roomState.turnStartedAt);
-    return Math.min(100, (elapsed / total) * 100);
-  }, [roomState?.turnStartedAt, roomState?.turnEndsAt, roomState?.turnActive, clockNow]);
 
   // ---------------- CONTROLLER SCREEN ----------------
   const isBroken = roomState.phase === 'broken';

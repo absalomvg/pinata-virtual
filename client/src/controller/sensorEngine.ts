@@ -23,9 +23,9 @@ interface SensitivityThresholds {
 }
 
 const THRESHOLDS: Record<SensorSensitivity, SensitivityThresholds> = {
-  soft: { omegaTrigger: 165, accelTrigger: 9.5, omegaMax: 620, accelMax: 28 },
-  normal: { omegaTrigger: 225, accelTrigger: 13.5, omegaMax: 760, accelMax: 35 },
-  hard: { omegaTrigger: 310, accelTrigger: 18.5, omegaMax: 920, accelMax: 44 },
+  soft: { omegaTrigger: 145, accelTrigger: 8.5, omegaMax: 580, accelMax: 26 },
+  normal: { omegaTrigger: 195, accelTrigger: 11.5, omegaMax: 720, accelMax: 33 },
+  hard: { omegaTrigger: 290, accelTrigger: 17.0, omegaMax: 900, accelMax: 42 },
 };
 
 /**
