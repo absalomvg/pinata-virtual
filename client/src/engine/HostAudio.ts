@@ -47,8 +47,11 @@ export class HostAudio {
   }
 
   /**
-   * Gentle, warm festive patio background music (marimba + acoustic guitar waltz/cumbia groove)
-   * that loops softly while waiting between turns, and stops immediately when the YouTube turn song starts.
+   * Festive Mexican posada / mariachi background loop in G major:
+   * - Harmonized mariachi trumpets playing in parallel thirds with gentle vibrato
+   * - Alternating guitarrón bass (root -> fifth)
+   * - Vihuela offbeat chord strums + soft maraca pulse
+   * Automatically stops when the YouTube turn song starts and resumes between turns.
    */
   startBackgroundMusic(): void {
     if (this.muted || this.bgPlaying) return;
@@ -56,21 +59,45 @@ export class HostAudio {
     if (!ctx) return;
 
     this.bgPlaying = true;
-    const stepMs = 260;
+    const stepMs = 195; // Lively ~154 BPM festive posada/son groove
 
-    // Warm cheerful fiesta progression (C -> Am -> F -> G7) in light marimba arpeggios
-    const marimbaNotes = [
-      523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 783.99, 0,
-      440.0, 523.25, 659.25, 523.25, 587.33, 523.25, 493.88, 0,
-      349.23, 440.0, 523.25, 659.25, 587.33, 523.25, 440.0, 0,
-      392.0, 493.88, 587.33, 783.99, 659.25, 587.33, 493.88, 0,
+    // Melody in G major harmonized in Mexican thirds: [leadHz, harmonyThirdHz] (0 = rest)
+    const brassPhrase: Array<[number, number]> = [
+      // Phrase 1 (G major — bright mariachi fanfare pickup)
+      [392.0, 329.63], [493.88, 392.0], [587.33, 493.88], [587.33, 493.88],
+      [659.25, 523.25], [587.33, 493.88], [493.88, 392.0], [0, 0],
+      // Phrase 2 (D7 — lively turn)
+      [587.33, 440.0], [659.25, 523.25], [739.99, 587.33], [659.25, 523.25],
+      [587.33, 440.0], [523.25, 440.0], [440.0, 369.99], [0, 0],
+      // Phrase 3 (C -> G — joyful posada lift)
+      [523.25, 392.0], [659.25, 523.25], [783.99, 659.25], [783.99, 659.25],
+      [659.25, 523.25], [587.33, 493.88], [493.88, 392.0], [0, 0],
+      // Phrase 4 (D7 -> G — classic mariachi resolution!)
+      [440.0, 369.99], [493.88, 392.0], [523.25, 440.0], [587.33, 440.0],
+      [659.25, 523.25], [739.99, 587.33], [783.99, 587.33], [0, 0],
     ];
-    const bassNotes = [
-      130.81, 0, 196.0, 0, 130.81, 0, 196.0, 0,
-      110.0, 0, 164.81, 0, 110.0, 0, 164.81, 0,
-      174.61, 0, 130.81, 0, 174.61, 0, 130.81, 0,
-      196.0, 0, 146.83, 0, 196.0, 0, 146.83, 0,
+
+    // Guitarrón bass roots (G2=98, D2=73.42, A2=110, C2=65.41, D3=146.83)
+    const guitarron: number[] = [
+      98.0, 0, 146.83, 0, 98.0, 0, 146.83, 0,
+      146.83, 0, 110.0, 0, 146.83, 0, 110.0, 0,
+      130.81, 0, 98.0, 0, 98.0, 0, 146.83, 0,
+      146.83, 0, 110.0, 0, 98.0, 0, 98.0, 0,
     ];
+
+    // Vihuela strum chords on offbeats (steps 1, 3, 5, 7)
+    const chordG = [196.0, 246.94, 293.66, 392.0];
+    const chordD7 = [146.83, 220.0, 261.63, 369.99];
+    const chordC = [130.81, 196.0, 261.63, 329.63];
+
+    const getChord = (idx: number): number[] => {
+      if (idx < 8) return chordG;
+      if (idx < 16) return chordD7;
+      if (idx < 20) return chordC;
+      if (idx < 24) return chordG;
+      if (idx < 28) return chordD7;
+      return chordG;
+    };
 
     const tick = () => {
       if (!this.bgPlaying || this.muted || !this.ctx) return;
@@ -80,69 +107,108 @@ export class HostAudio {
       }
 
       const now = this.ctx.currentTime + 0.02;
-      const idx = this.bgStep % marimbaNotes.length;
-      const mFreq = marimbaNotes[idx];
-      const bFreq = bassNotes[idx];
+      const idx = this.bgStep % brassPhrase.length;
+      const [lead, third] = brassPhrase[idx];
+      const bassHz = guitarron[idx];
 
-      // Soft warm marimba melody note
-      if (mFreq > 0) {
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(mFreq, now);
+      // 1. Warm mariachi twin trumpets in parallel thirds
+      if (lead > 0) {
+        const voices = [
+          { freq: lead, vol: 0.036 },
+          { freq: third, vol: 0.024 },
+        ];
+        for (const v of voices) {
+          const osc = this.ctx.createOscillator();
+          const filter = this.ctx.createBiquadFilter();
+          const gain = this.ctx.createGain();
+          const lfo = this.ctx.createOscillator();
+          const lfoGain = this.ctx.createGain();
 
-        // Subtle wooden overtone
-        const overtone = this.ctx.createOscillator();
-        const oGain = this.ctx.createGain();
-        overtone.type = 'triangle';
-        overtone.frequency.setValueAtTime(mFreq * 2, now);
-        oGain.gain.setValueAtTime(0.014, now);
-        oGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.12);
-        overtone.connect(oGain).connect(this.ctx.destination);
-        overtone.start(now);
-        overtone.stop(now + 0.13);
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(v.freq, now);
 
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.055, now + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
-        osc.connect(gain).connect(this.ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.25);
+          // Gentle brass vibrato
+          lfo.frequency.setValueAtTime(5.6, now);
+          lfoGain.gain.setValueAtTime(v.freq * 0.009, now);
+          lfo.connect(lfoGain).connect(osc.frequency);
+
+          // Warm muted-trumpet lowpass envelope
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(1100, now);
+          filter.frequency.linearRampToValueAtTime(2150, now + 0.04);
+          filter.frequency.exponentialRampToValueAtTime(1250, now + 0.18);
+          filter.Q.setValueAtTime(1.4, now);
+
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(v.vol, now + 0.022);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.185);
+
+          osc.connect(filter).connect(gain).connect(this.ctx.destination);
+          osc.start(now);
+          lfo.start(now);
+          osc.stop(now + 0.195);
+          lfo.stop(now + 0.195);
+        }
       }
 
-      // Soft guitarrón bass pluck
-      if (bFreq > 0) {
+      // 2. Guitarrón acoustic bass pluck (warm deep body)
+      if (bassHz > 0) {
         const bass = this.ctx.createOscillator();
+        const bFilter = this.ctx.createBiquadFilter();
         const bGain = this.ctx.createGain();
         bass.type = 'triangle';
-        bass.frequency.setValueAtTime(bFreq, now);
+        bass.frequency.setValueAtTime(bassHz, now);
+        bFilter.type = 'lowpass';
+        bFilter.frequency.setValueAtTime(380, now);
+
         bGain.gain.setValueAtTime(0.001, now);
-        bGain.gain.linearRampToValueAtTime(0.06, now + 0.015);
-        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-        bass.connect(bGain).connect(this.ctx.destination);
+        bGain.gain.linearRampToValueAtTime(0.095, now + 0.012);
+        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+        bass.connect(bFilter).connect(bGain).connect(this.ctx.destination);
         bass.start(now);
-        bass.stop(now + 0.38);
+        bass.stop(now + 0.32);
       }
 
-      // Light shaker tick on offbeats
+      // 3. Vihuela strummed chord on the upbeat (classic Mexican "chac!")
       if (idx % 2 === 1) {
-        const len = Math.floor(this.ctx.sampleRate * 0.035);
-        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-        const d = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) {
-          d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-        }
-        const noise = this.ctx.createBufferSource();
-        noise.buffer = buf;
-        const hp = this.ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.setValueAtTime(4800, now);
-        const sGain = this.ctx.createGain();
-        sGain.gain.setValueAtTime(0.018, now);
-        sGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.035);
-        noise.connect(hp).connect(sGain).connect(this.ctx.destination);
-        noise.start(now);
+        const chord = getChord(idx);
+        chord.forEach((f, sIdx) => {
+          if (!this.ctx) return;
+          const t = now + sIdx * 0.008;
+          const osc = this.ctx.createOscillator();
+          const filter = this.ctx.createBiquadFilter();
+          const g = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(f, t);
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(1400, t);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.022, t + 0.006);
+          g.gain.exponentialRampToValueAtTime(0.0008, t + 0.095);
+          osc.connect(filter).connect(g).connect(this.ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.105);
+        });
       }
+
+      // 4. Crisp fiesta maraca / güiro shake
+      const len = Math.floor(this.ctx.sampleRate * 0.032);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buf;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(5200, now);
+      const sGain = this.ctx.createGain();
+      sGain.gain.setValueAtTime(idx % 2 === 1 ? 0.022 : 0.01, now);
+      sGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.032);
+      noise.connect(hp).connect(sGain).connect(this.ctx.destination);
+      noise.start(now);
 
       this.bgStep += 1;
       this.bgTimer = window.setTimeout(tick, stepMs);

@@ -43,6 +43,14 @@ const PRESET_LABELS: Record<string, string> = {
   custom: 'Personalizada',
 };
 
+const DAMAGE_STAGE_BADGE: Record<number, { label: string; className: string }> = {
+  0: { label: 'Intacta', className: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30' },
+  1: { label: 'Maltratada', className: 'bg-amber-500/20 text-amber-200 border-amber-400/35' },
+  2: { label: '¡Perdiendo piezas!', className: 'bg-orange-500/25 text-orange-200 border-orange-400/45' },
+  3: { label: '🔥 ¡A punto de romperse!', className: 'bg-red-500/30 text-red-100 border-red-400/55 animate-pulse' },
+  4: { label: '🎉 ¡Rota!', className: 'bg-yellow-400/25 text-yellow-200 border-yellow-300/50' },
+};
+
 export const HostView: React.FC = () => {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<PinataScene | null>(null);
@@ -60,6 +68,7 @@ export const HostView: React.FC = () => {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [highQuality, setHighQuality] = useState(true);
   const [inStrikeZone, setInStrikeZone] = useState(true);
   const [isDodging, setIsDodging] = useState(false);
   const [callouts, setCallouts] = useState<FloatingCallout[]>([]);
@@ -409,7 +418,14 @@ export const HostView: React.FC = () => {
     }
   };
 
+  const toggleQuality = () => {
+    const next = !highQuality;
+    setHighQuality(next);
+    sceneRef.current?.setHighQuality(next);
+  };
+
   const connectedCount = roomState?.players.filter((p) => p.connected).length ?? 0;
+  const stageBadge = DAMAGE_STAGE_BADGE[roomState?.damageStage ?? 0] ?? DAMAGE_STAGE_BADGE[0];
 
   return (
     <div
@@ -432,9 +448,16 @@ export const HostView: React.FC = () => {
                 Piñata Virtual
               </h1>
               {roomState && (
-                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-bold text-amber-300">
-                  {PRESET_LABELS[roomState.config.presetId] || '3D'}
-                </span>
+                <>
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-bold text-amber-300">
+                    {PRESET_LABELS[roomState.config.presetId] || '3D'}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${stageBadge.className}`}
+                  >
+                    {stageBadge.label}
+                  </span>
+                </>
               )}
             </div>
             <div className="flex items-center gap-2 mt-1 text-[11px] text-white/65">
@@ -493,6 +516,22 @@ export const HostView: React.FC = () => {
               Nueva
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleQuality();
+            }}
+            className={`px-2.5 py-2.5 rounded-2xl border backdrop-blur-md text-[11px] font-extrabold transition ${
+              highQuality
+                ? 'bg-white/12 border-amber-400/35 text-amber-200'
+                : 'bg-[#150c28]/80 border-white/12 text-white/60'
+            }`}
+            title="Cambiar calidad gráfica (HD con Bloom / Ligero)"
+          >
+            {highQuality ? 'HD' : 'Ligero'}
+          </button>
 
           <button
             type="button"
