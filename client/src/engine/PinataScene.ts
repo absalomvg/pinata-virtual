@@ -39,6 +39,7 @@ export class PinataScene {
   private baseCameraPos = new THREE.Vector3(0, 0.55, 7.6);
   private lastInZone = true;
   private lastDodging = false;
+  private lastDamageStage: 0 | 1 | 2 | 3 | 4 = 0;
   private callbacks: SceneCallbacks;
 
   private resizeObserver: ResizeObserver;
@@ -258,6 +259,7 @@ export class PinataScene {
     this.scene.add(this.pinata.root);
     this.ropeMesh.visible = true;
     this.targetRing.visible = true;
+    this.lastDamageStage = 0;
     this.physics.reset();
   }
 
@@ -266,6 +268,7 @@ export class PinataScene {
   }
 
   setDamageStage(stage: 0 | 1 | 2 | 3 | 4): void {
+    this.lastDamageStage = stage;
     this.pinata?.setDamageStage(stage);
     if (stage === 4) {
       this.ropeMesh.visible = false;
@@ -306,13 +309,19 @@ export class PinataScene {
 
     if (outcome === 'break') {
       this.shakeIntensity = 0.48;
+      this.lastDamageStage = 4;
       this.pinata.setDamageStage(4);
       this.ropeMesh.visible = false;
       this.targetRing.visible = false;
       this.fx.spawnBreakExplosion(worldPos, this.pinata.palette);
     } else {
+      const stageJustIncreased = damageStage > this.lastDamageStage;
+      this.lastDamageStage = damageStage;
       this.pinata.setDamageStage(damageStage);
       this.fx.spawnHitBurst(worldPos, this.pinata.palette, power, critical);
+      if (damageStage >= 1 || stageJustIncreased) {
+        this.fx.spawnDetachedPieces(worldPos, this.pinata.palette, damageStage, stageJustIncreased);
+      }
     }
   }
 

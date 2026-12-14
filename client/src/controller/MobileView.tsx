@@ -4,7 +4,6 @@ import {
   Hand,
   LogOut,
   Music2,
-  Play,
   RefreshCw,
   ShieldAlert,
   Smartphone,
@@ -354,21 +353,6 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   const handlePassTurn = () => {
     if (!roomState) return;
     getSocket().emit('turn:next', { roomCode: roomState.code });
-  };
-
-  const handleStartMyTurn = () => {
-    if (!roomState) return;
-    feedbackRef.current?.unlock();
-    void wakeLockRef.current?.enable();
-    if (sensorStatus !== 'active') {
-      void activateSensors();
-    } else {
-      sensorRef.current?.refreshListener();
-    }
-    getSocket().emit('turn:start', {
-      roomCode: roomState.code,
-      fromMobile: true,
-    });
   };
 
   const handleLeaveRoom = () => {
@@ -774,25 +758,14 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               </p>
               <h2 className="text-3xl font-black">Prepárate 🎵</h2>
               <p className="text-sm text-white/80 leading-relaxed">
-                Presiona abajo para iniciar tu turno con la canción o espera a que lo inicien desde
-                la pantalla principal.
+                Ponte en posición: tu palo se activará automáticamente cuando inicien tu turno y
+                comience la canción en la pantalla principal.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleStartMyTurn}
-              className="w-full py-4 px-5 rounded-2xl font-black text-base bg-gradient-to-r from-[#0ACF83] via-[#1ABCFE] to-[#A259FF] text-slate-950 shadow-lg shadow-emerald-500/25 active:scale-[0.98] transition inline-flex items-center justify-center gap-2"
-            >
-              <Play className="w-5 h-5 fill-current" />
-              ¡Iniciar mi turno ahora!
-            </button>
-            <button
-              type="button"
-              onClick={handleLeaveRoom}
-              className="text-xs font-semibold text-white/55 hover:text-white underline underline-offset-4"
-            >
-              Volver al inicio / cambiar ajustes
-            </button>
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 text-xs text-white/80">
+              <Music2 className="w-3.5 h-3.5 text-amber-300" />
+              Sujeta bien tu celular y mantén esta pantalla abierta
+            </div>
           </div>
         ) : (
           <div className="space-y-4 max-w-xs">
@@ -860,6 +833,15 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
             {connectedPlayers.length > 1 ? 'Ceder turno al siguiente' : 'Pasar el teléfono al siguiente jugador'}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={handleLeaveRoom}
+          className="w-full py-2.5 rounded-2xl bg-red-500/12 hover:bg-red-500/22 border border-red-400/25 text-xs font-bold text-red-200 flex items-center justify-center gap-2 active:scale-[0.98] transition"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          Salir del juego
+        </button>
       </div>
     </div>
   );

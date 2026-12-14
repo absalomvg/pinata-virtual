@@ -126,83 +126,156 @@ function createPerimeterFringes(
   return inst;
 }
 
-/** Creates 3 progressive tiers of visual damage decals/cracks & peeking candies */
+/** Creates 3 rich progressive tiers of visible wear, kraft tears, frayed flaps & peeking candies */
 function createDamageOverlay(radius: number, frontZ: number, palette: string[]): THREE.Group {
   const group = new THREE.Group();
 
   const kraftMat = new THREE.MeshStandardMaterial({
-    color: '#a87d4b',
+    color: '#b0844f',
     roughness: 0.96,
     side: THREE.DoubleSide,
   });
+  const kraftInnerMat = new THREE.MeshStandardMaterial({
+    color: '#78522d',
+    roughness: 1,
+    side: THREE.DoubleSide,
+  });
   const crackDarkMat = new THREE.MeshStandardMaterial({
-    color: '#180d12',
+    color: '#140910',
     roughness: 1,
     side: THREE.DoubleSide,
   });
 
-  // Stage 1: scuffed cardboard patch & small tear
+  const makeJaggedPatch = (r: number, points: number, seed: number): THREE.Shape => {
+    const s = new THREE.Shape();
+    for (let i = 0; i < points; i++) {
+      const a = (i / points) * Math.PI * 2;
+      const jitter = 0.72 + (((i * 37 + seed * 13) % 100) / 100) * 0.56;
+      const x = Math.cos(a) * r * jitter;
+      const y = Math.sin(a) * r * jitter;
+      if (i === 0) s.moveTo(x, y);
+      else s.lineTo(x, y);
+    }
+    s.closePath();
+    return s;
+  };
+
+  // Stage 1: scuffed cardboard patches, curled peeled paper flap & initial slit
   const stage1 = new THREE.Group();
   stage1.name = 'damage-stage-1';
-  const tear1 = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.16, 7), kraftMat);
-  tear1.position.set(radius * 0.22, radius * 0.14, frontZ + 0.035);
-  tear1.scale.set(1.25, 0.72, 1);
-  tear1.rotation.z = 0.4;
+  const tear1 = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.24, 9, 1)), kraftMat);
+  tear1.position.set(radius * 0.28, radius * 0.22, frontZ + 0.036);
+  tear1.scale.set(1.25, 0.78, 1);
+  tear1.rotation.z = 0.35;
   stage1.add(tear1);
-  const slit1 = new THREE.Mesh(new THREE.PlaneGeometry(radius * 0.24, radius * 0.035), crackDarkMat);
-  slit1.position.set(radius * 0.22, radius * 0.14, frontZ + 0.042);
-  slit1.rotation.z = 0.35;
+
+  // Curled peeled crepe flap hanging off the rip
+  const flap1 = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 0.24, radius * 0.16),
+    new THREE.MeshStandardMaterial({
+      color: palette[0] || '#F24E1E',
+      roughness: 0.85,
+      side: THREE.DoubleSide,
+    }),
+  );
+  flap1.position.set(radius * 0.36, radius * 0.12, frontZ + 0.085);
+  flap1.rotation.set(0.55, -0.45, -0.3);
+  stage1.add(flap1);
+
+  const slit1 = new THREE.Mesh(new THREE.PlaneGeometry(radius * 0.32, radius * 0.045), crackDarkMat);
+  slit1.position.set(radius * 0.26, radius * 0.22, frontZ + 0.044);
+  slit1.rotation.z = 0.32;
   stage1.add(slit1);
   group.add(stage1);
 
-  // Stage 2: second bigger rip + jagged crack line
+  // Stage 2: deep jagged gash across torso, exposed torn cardboard layers & hanging strips
   const stage2 = new THREE.Group();
   stage2.name = 'damage-stage-2';
-  const tear2 = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.22, 8), kraftMat);
-  tear2.position.set(-radius * 0.26, -radius * 0.16, frontZ + 0.038);
-  tear2.scale.set(1.3, 0.8, 1);
-  tear2.rotation.z = -0.5;
+
+  const tear2 = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.34, 11, 2)), kraftMat);
+  tear2.position.set(-radius * 0.24, -radius * 0.14, frontZ + 0.04);
+  tear2.scale.set(1.35, 0.82, 1);
+  tear2.rotation.z = -0.35;
   stage2.add(tear2);
 
+  const innerTear2 = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.22, 9, 5)), kraftInnerMat);
+  innerTear2.position.set(-radius * 0.24, -radius * 0.14, frontZ + 0.046);
+  stage2.add(innerTear2);
+
+  // Big jagged fracture line across both front and back
   const crackShape = new THREE.Shape();
-  crackShape.moveTo(-0.34, 0.06);
-  crackShape.lineTo(-0.08, -0.05);
-  crackShape.lineTo(0.14, 0.08);
-  crackShape.lineTo(0.36, -0.04);
-  crackShape.lineTo(0.34, -0.11);
-  crackShape.lineTo(0.12, 0.01);
-  crackShape.lineTo(-0.1, -0.12);
-  crackShape.lineTo(-0.36, 0.0);
+  crackShape.moveTo(-0.48, 0.1);
+  crackShape.lineTo(-0.18, -0.06);
+  crackShape.lineTo(0.06, 0.08);
+  crackShape.lineTo(0.32, -0.08);
+  crackShape.lineTo(0.52, 0.02);
+  crackShape.lineTo(0.49, -0.09);
+  crackShape.lineTo(0.3, -0.18);
+  crackShape.lineTo(0.04, -0.03);
+  crackShape.lineTo(-0.2, -0.17);
+  crackShape.lineTo(-0.5, 0.01);
   const crackMesh = new THREE.Mesh(new THREE.ShapeGeometry(crackShape), crackDarkMat);
-  crackMesh.position.set(-radius * 0.05, -radius * 0.12, frontZ + 0.046);
-  crackMesh.scale.setScalar(radius * 0.95);
+  crackMesh.position.set(0, -radius * 0.06, frontZ + 0.052);
+  crackMesh.scale.setScalar(radius * 1.05);
   stage2.add(crackMesh);
+
+  // Loose torn flaps sticking outward
+  for (let i = 0; i < 3; i++) {
+    const f = new THREE.Mesh(
+      new THREE.PlaneGeometry(radius * 0.22, radius * 0.32),
+      new THREE.MeshStandardMaterial({
+        color: palette[(i + 1) % palette.length] || '#A259FF',
+        roughness: 0.86,
+        side: THREE.DoubleSide,
+      }),
+    );
+    f.position.set((-0.3 + i * 0.28) * radius, (-0.25 - (i % 2) * 0.1) * radius, frontZ + 0.1);
+    f.rotation.set(0.6 + i * 0.15, (i - 1) * 0.45, (i - 1) * 0.3);
+    stage2.add(f);
+  }
   group.add(stage2);
 
-  // Stage 3: wide open gash with colorful candies peeking out!
+  // Stage 3: wide gaping hollow hole, hanging broken cardboard chunk & colorful candies spilling out!
   const stage3 = new THREE.Group();
   stage3.name = 'damage-stage-3';
-  const hole = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.28, 9), crackDarkMat);
-  hole.position.set(0.02, -radius * 0.22, frontZ + 0.048);
-  hole.scale.set(1.35, 0.85, 1);
+
+  const outerRim = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.46, 12, 7)), kraftMat);
+  outerRim.position.set(0.02, -radius * 0.18, frontZ + 0.048);
+  outerRim.scale.set(1.35, 0.92, 1);
+  stage3.add(outerRim);
+
+  const hole = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.36, 11, 9)), crackDarkMat);
+  hole.position.set(0.02, -radius * 0.18, frontZ + 0.056);
+  hole.scale.set(1.3, 0.86, 1);
   stage3.add(hole);
 
+  // Dangling broken cardboard piece hanging off the bottom edge
+  const danglingChunk = new THREE.Mesh(
+    new THREE.BoxGeometry(radius * 0.42, radius * 0.32, 0.07),
+    kraftMat,
+  );
+  danglingChunk.position.set(radius * 0.26, -radius * 0.62, frontZ + 0.08);
+  danglingChunk.rotation.set(0.35, 0.22, -0.58);
+  stage3.add(danglingChunk);
+
   const candyColors = ['#FACC15', '#EC4899', '#1ABCFE', '#0ACF83', '#F24E1E', ...palette];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     const cMat = new THREE.MeshStandardMaterial({
       color: candyColors[i % candyColors.length],
-      roughness: 0.25,
-      metalness: 0.2,
+      roughness: 0.22,
+      metalness: 0.28,
     });
-    const candy = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), cMat);
-    const angle = (i / 6) * Math.PI * 2;
-    candy.position.set(
-      0.02 + Math.cos(angle) * radius * 0.14,
-      -radius * 0.22 + Math.sin(angle) * radius * 0.09,
-      frontZ + 0.075 + (i % 2) * 0.03,
+    const candy = new THREE.Mesh(
+      i % 2 === 0 ? new THREE.CapsuleGeometry(0.065, 0.11, 6, 8) : new THREE.SphereGeometry(0.09, 10, 10),
+      cMat,
     );
-    candy.scale.set(1.3, 0.85, 0.85);
-    candy.rotation.z = angle;
+    const angle = (i / 10) * Math.PI * 2;
+    candy.position.set(
+      0.02 + Math.cos(angle) * radius * (0.12 + (i % 3) * 0.07),
+      -radius * 0.18 + Math.sin(angle) * radius * 0.12,
+      frontZ + 0.09 + (i % 3) * 0.035,
+    );
+    candy.rotation.set(angle, i * 0.6, angle * 0.5);
     stage3.add(candy);
   }
   group.add(stage3);
@@ -863,6 +936,26 @@ function finalizePinata(
     if (s1) s1.visible = stage >= 1 && stage < 4;
     if (s2) s2.visible = stage >= 2 && stage < 4;
     if (s3) s3.visible = stage >= 3 && stage < 4;
+
+    // Progressively shed real streamers as the piñata takes a beating!
+    streamers.forEach((ribbon, idx) => {
+      if (stage === 0) {
+        ribbon.mesh.visible = true;
+      } else if (stage === 1) {
+        ribbon.mesh.visible = idx % 5 !== 0;
+      } else if (stage === 2) {
+        ribbon.mesh.visible = idx % 3 !== 0;
+      } else if (stage === 3) {
+        ribbon.mesh.visible = idx % 2 === 0;
+      } else {
+        ribbon.mesh.visible = false;
+      }
+    });
+
+    // Subtle crooked / battered tilt as it nears breaking
+    bodyGroup.rotation.z = stage === 0 ? 0 : stage === 1 ? 0.04 : stage === 2 ? -0.09 : 0.16;
+    bodyGroup.rotation.x = stage === 3 ? 0.08 : 0;
+
     root.visible = stage < 4;
   };
 

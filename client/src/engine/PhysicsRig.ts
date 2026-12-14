@@ -70,7 +70,7 @@ const EVASION_PRESETS: Record<EvasionDifficulty, EvasionParams> = {
 };
 
 export class PhysicsRig {
-  private difficulty: EvasionDifficulty = 'normal';
+  private difficulty: EvasionDifficulty = 'hard';
   private rng: () => number;
 
   // Pendulum state
@@ -102,7 +102,7 @@ export class PhysicsRig {
   private posZ = 0;
 
   constructor(options?: { difficulty?: EvasionDifficulty; rng?: () => number }) {
-    this.difficulty = options?.difficulty ?? 'normal';
+    this.difficulty = options?.difficulty ?? 'hard';
     this.rng = options?.rng ?? Math.random;
   }
 

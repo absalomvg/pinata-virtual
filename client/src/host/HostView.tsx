@@ -376,6 +376,10 @@ export const HostView: React.FC = () => {
 
   const handleRemovePlayer = (playerId: string) => {
     if (!roomState) return;
+    if (roomState.activePlayerId === playerId && roomState.turnActive) {
+      ytPlayerRef.current?.stop();
+      setSongProgress(null);
+    }
     getSocket().emit('turn:remove_player', { roomCode: roomState.code, playerId });
   };
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FastForward, Infinity as InfinityIcon, Music2, Play, Square, Users, X } from 'lucide-react';
+import { FastForward, Infinity as InfinityIcon, Music2, Play, Square, UserMinus, Users } from 'lucide-react';
 import type { RoomState } from '../../../shared/types';
 
 interface TurnOverlayProps {
@@ -148,16 +148,15 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
                           {p.hits}💥
                         </span>
                       )}
-                      {!roomState.turnActive && (
-                        <button
-                          type="button"
-                          onClick={() => onRemovePlayer(p.id)}
-                          className="p-1 rounded-md text-white/35 hover:text-red-300 hover:bg-white/10"
-                          title="Quitar de la lista"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => onRemovePlayer(p.id)}
+                        className="p-1.5 rounded-lg text-white/45 hover:text-red-300 hover:bg-red-500/20 transition"
+                        title={`Sacar a ${p.name} del juego`}
+                        aria-label={`Sacar a ${p.name}`}
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 );

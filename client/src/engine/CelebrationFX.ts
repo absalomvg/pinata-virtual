@@ -34,7 +34,9 @@ export class CelebrationFX {
 
   // Shared geometries for performance
   private confettiGeom = new THREE.PlaneGeometry(0.14, 0.24);
+  private streamerStripGeom = new THREE.PlaneGeometry(0.1, 0.65);
   private shardGeom = new THREE.BoxGeometry(0.32, 0.28, 0.08);
+  private chunkGeom = new THREE.DodecahedronGeometry(0.19, 0);
   private candyWrapGeom = new THREE.CapsuleGeometry(0.08, 0.14, 6, 10);
   private candyOrbGeom = new THREE.SphereGeometry(0.11, 10, 10);
   private coinGeom = new THREE.CylinderGeometry(0.12, 0.12, 0.035, 14);
@@ -128,6 +130,93 @@ export class CelebrationFX {
         gravity: 9,
         drag: 0.93,
         bounces: false,
+        flutter: false,
+      });
+    }
+  }
+
+  /**
+   * Spawns detached cardboard chunks, ripped crepe ribbons, and leaking candies
+   * when damage accumulates on the piñata!
+   */
+  spawnDetachedPieces(
+    origin: THREE.Vector3,
+    palette: string[],
+    damageStage: 0 | 1 | 2 | 3 | 4,
+    stageJustIncreased: boolean,
+  ): void {
+    const colors = palette.length ? palette : CANDY_PALETTE;
+
+    // Ripped crepe streamers / cardboard chunks flying off and bouncing on floor
+    const chunkCount = stageJustIncreased ? 8 + damageStage * 3 : damageStage >= 2 ? 3 : 1;
+    for (let i = 0; i < chunkCount; i++) {
+      const isRibbon = i % 2 === 0;
+      const color = i % 3 === 0 ? '#a87d4b' : colors[i % colors.length];
+      const geom = isRibbon ? this.streamerStripGeom : i % 4 === 1 ? this.chunkGeom : this.shardGeom;
+      const mesh = new THREE.Mesh(
+        geom,
+        this.getMat(color, { doubleSide: isRibbon }),
+      );
+      mesh.position.copy(origin).add(
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 1.1,
+          (Math.random() - 0.5) * 1.0,
+          0.15 + Math.random() * 0.35,
+        ),
+      );
+      const s = isRibbon ? 0.8 + Math.random() * 0.5 : 0.65 + Math.random() * 0.7;
+      mesh.scale.setScalar(s);
+      mesh.castShadow = true;
+      this.group.add(mesh);
+
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 2.4 + Math.random() * 4.4;
+      this.particles.push({
+        mesh,
+        vx: Math.cos(angle) * spd,
+        vy: 1.5 + Math.random() * 3.8,
+        vz: (Math.random() - 0.2) * 3.2,
+        rx: (Math.random() - 0.5) * 14,
+        ry: (Math.random() - 0.5) * 14,
+        rz: (Math.random() - 0.5) * 14,
+        life: 0,
+        maxLife: 4.5 + Math.random() * 2,
+        gravity: isRibbon ? 4.2 : 12.5,
+        drag: isRibbon ? 0.96 : 0.99,
+        bounces: !isRibbon,
+        flutter: isRibbon,
+      });
+    }
+
+    // Starting at stage 2, candies start spilling out on hits as a thrilling hint!
+    const candyLeakCount =
+      damageStage === 3 ? (stageJustIncreased ? 12 : 6) : damageStage === 2 ? (stageJustIncreased ? 6 : 3) : 0;
+
+    for (let i = 0; i < candyLeakCount; i++) {
+      const kind = i % 3;
+      const color = kind === 2 ? '#FACC15' : CANDY_PALETTE[i % CANDY_PALETTE.length];
+      const geom =
+        kind === 0 ? this.candyWrapGeom : kind === 1 ? this.candyOrbGeom : this.coinGeom;
+      const mesh = new THREE.Mesh(geom, this.getMat(color, { metallic: kind !== 0 }));
+      mesh.position.copy(origin).add(
+        new THREE.Vector3((Math.random() - 0.5) * 0.5, -0.35 + Math.random() * 0.3, 0.25),
+      );
+      mesh.castShadow = true;
+      this.group.add(mesh);
+
+      this.particles.push({
+        mesh,
+        vx: (Math.random() - 0.5) * 4.2,
+        vy: 0.6 + Math.random() * 2.5,
+        vz: 0.8 + Math.random() * 2.4,
+        rx: (Math.random() - 0.5) * 11,
+        ry: (Math.random() - 0.5) * 11,
+        rz: (Math.random() - 0.5) * 11,
+        life: 0,
+        maxLife: 8,
+        gravity: 14,
+        drag: 0.992,
+        bounces: true,
         flutter: false,
       });
     }
@@ -325,7 +414,9 @@ export class CelebrationFX {
   dispose(): void {
     this.clear();
     this.confettiGeom.dispose();
+    this.streamerStripGeom.dispose();
     this.shardGeom.dispose();
+    this.chunkGeom.dispose();
     this.candyWrapGeom.dispose();
     this.candyOrbGeom.dispose();
     this.coinGeom.dispose();

@@ -160,8 +160,8 @@ export const DEFAULT_YOUTUBE_VIDEO_ID = '4zpwneFV0CQ';
 
 export const DEFAULT_PINATA_CONFIG: PinataConfig = {
   presetId: 'figma',
-  evasion: 'normal',
-  durability: 'classic',
+  evasion: 'hard',
+  durability: 'epic',
   turnMode: 'queue',
   swingsPerTurn: 5,
   turnSeconds: 45,
