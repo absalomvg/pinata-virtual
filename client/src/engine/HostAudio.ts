@@ -1,13 +1,25 @@
 import type { HitOutcome } from '../../../shared/types';
+import {
+  renderWarmCelebrationLoop,
+  renderWarmMexicanLoop,
+  type RenderedStereoLoop,
+} from './mexicanLoopSynth';
 
 export class HostAudio {
   private ctx: AudioContext | null = null;
+  private masterBus: GainNode | null = null;
+  private bgBus: GainNode | null = null;
+  private celebrationBus: GainNode | null = null;
+  private bgLoopBuffer: AudioBuffer | null = null;
+  private celebrationBuffer: AudioBuffer | null = null;
+  private bgSource: AudioBufferSourceNode | null = null;
+  private celSource: AudioBufferSourceNode | null = null;
+  private bgStopTimer: number | null = null;
+  private celStopTimer: number | null = null;
+  private celAutoEndTimer: number | null = null;
   private muted = false;
   private unlocked = false;
-  private musicTimer: number | null = null;
-  private bgTimer: number | null = null;
   private bgPlaying = false;
-  private bgStep = 0;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -17,13 +29,95 @@ export class HostAudio {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      const ctx = new AudioCtx();
+      this.ctx = ctx;
+
+      // Master speaker-protection chain:
+      // masterBus -> highShelf (-9 dB @ 1.5 kHz) -> 4th-order lowpass (2.2 kHz) -> soft limiter -> destination
+      const masterBus = ctx.createGain();
+      masterBus.gain.value = 0.85;
+
+      const highShelf = ctx.createBiquadFilter();
+      highShelf.type = 'highshelf';
+      highShelf.frequency.value = 1500;
+      highShelf.gain.value = -9;
+
+      const masterLp1 = ctx.createBiquadFilter();
+      masterLp1.type = 'lowpass';
+      masterLp1.frequency.value = 2200;
+      masterLp1.Q.value = 0.707;
+
+      const masterLp2 = ctx.createBiquadFilter();
+      masterLp2.type = 'lowpass';
+      masterLp2.frequency.value = 2200;
+      masterLp2.Q.value = 0.707;
+
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -16;
+      compressor.knee.value = 14;
+      compressor.ratio.value = 10;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.16;
+
+      masterBus
+        .connect(highShelf)
+        .connect(masterLp1)
+        .connect(masterLp2)
+        .connect(compressor)
+        .connect(ctx.destination);
+      this.masterBus = masterBus;
+
+      // Dedicated warm background music bus (fade-in/out without clicks)
+      const bgBus = ctx.createGain();
+      bgBus.gain.value = 0;
+      bgBus.connect(masterBus);
+      this.bgBus = bgBus;
+
+      // Dedicated warm celebration music bus
+      const celebrationBus = ctx.createGain();
+      celebrationBus.gain.value = 0;
+      celebrationBus.connect(masterBus);
+      this.celebrationBus = celebrationBus;
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
     this.unlocked = true;
     return this.ctx;
+  }
+
+  private toAudioBuffer(ctx: AudioContext, rendered: RenderedStereoLoop): AudioBuffer {
+    const buffer = ctx.createBuffer(2, rendered.length, rendered.sampleRate);
+    buffer.getChannelData(0).set(rendered.left);
+    buffer.getChannelData(1).set(rendered.right);
+    return buffer;
+  }
+
+  private getBgLoopBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.bgLoopBuffer) {
+      const rendered = renderWarmMexicanLoop(ctx.sampleRate);
+      this.bgLoopBuffer = this.toAudioBuffer(ctx, rendered);
+    }
+    return this.bgLoopBuffer;
+  }
+
+  private getCelebrationBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.celebrationBuffer) {
+      const rendered = renderWarmCelebrationLoop(ctx.sampleRate);
+      this.celebrationBuffer = this.toAudioBuffer(ctx, rendered);
+    }
+    return this.celebrationBuffer;
+  }
+
+  /** Creates a GainNode initialized strictly at 0 so it can never pop at 1.0 before a scheduled note */
+  private createSilentGain(ctx: AudioContext): GainNode {
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    return g;
+  }
+
+  private getOutputNode(ctx: AudioContext): AudioNode {
+    return this.masterBus ?? ctx.destination;
   }
 
   unlock(): void {
@@ -47,11 +141,10 @@ export class HostAudio {
   }
 
   /**
-   * Festive Mexican posada / mariachi background loop in G major:
-   * - Harmonized mariachi trumpets playing in parallel thirds with gentle vibrato
-   * - Alternating guitarrón bass (root -> fifth)
-   * - Vihuela offbeat chord strums + soft maraca pulse
-   * Automatically stops when the YouTube turn song starts and resumes between turns.
+   * Warm, relaxed Mexican posada / mariachi background loop in F major (~115 BPM):
+   * Pre-rendered into a single seamless stereo AudioBuffer (low-pass filtered at 950 Hz
+   * and peak-limited) and played by one AudioBufferSourceNode — zero real-time oscillator
+   * churn, zero clicks ("chasquidos"), and zero high-frequency spikes.
    */
   startBackgroundMusic(): void {
     if (this.muted || this.bgPlaying) return;
@@ -59,169 +152,62 @@ export class HostAudio {
     if (!ctx) return;
 
     this.bgPlaying = true;
-    const stepMs = 195; // Lively ~154 BPM festive posada/son groove
+    if (this.bgStopTimer !== null) {
+      window.clearTimeout(this.bgStopTimer);
+      this.bgStopTimer = null;
+    }
 
-    // Melody in G major harmonized in Mexican thirds: [leadHz, harmonyThirdHz] (0 = rest)
-    const brassPhrase: Array<[number, number]> = [
-      // Phrase 1 (G major — bright mariachi fanfare pickup)
-      [392.0, 329.63], [493.88, 392.0], [587.33, 493.88], [587.33, 493.88],
-      [659.25, 523.25], [587.33, 493.88], [493.88, 392.0], [0, 0],
-      // Phrase 2 (D7 — lively turn)
-      [587.33, 440.0], [659.25, 523.25], [739.99, 587.33], [659.25, 523.25],
-      [587.33, 440.0], [523.25, 440.0], [440.0, 369.99], [0, 0],
-      // Phrase 3 (C -> G — joyful posada lift)
-      [523.25, 392.0], [659.25, 523.25], [783.99, 659.25], [783.99, 659.25],
-      [659.25, 523.25], [587.33, 493.88], [493.88, 392.0], [0, 0],
-      // Phrase 4 (D7 -> G — classic mariachi resolution!)
-      [440.0, 369.99], [493.88, 392.0], [523.25, 440.0], [587.33, 440.0],
-      [659.25, 523.25], [739.99, 587.33], [783.99, 587.33], [0, 0],
-    ];
+    const bgDest = this.bgBus ?? this.getOutputNode(ctx);
+    const now = ctx.currentTime;
 
-    // Guitarrón bass roots (G2=98, D2=73.42, A2=110, C2=65.41, D3=146.83)
-    const guitarron: number[] = [
-      98.0, 0, 146.83, 0, 98.0, 0, 146.83, 0,
-      146.83, 0, 110.0, 0, 146.83, 0, 110.0, 0,
-      130.81, 0, 98.0, 0, 98.0, 0, 146.83, 0,
-      146.83, 0, 110.0, 0, 98.0, 0, 98.0, 0,
-    ];
+    if (!this.bgSource) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.getBgLoopBuffer(ctx);
+      src.loop = true;
+      src.connect(bgDest);
+      src.start(now + 0.02);
+      this.bgSource = src;
+    }
 
-    // Vihuela strum chords on offbeats (steps 1, 3, 5, 7)
-    const chordG = [196.0, 246.94, 293.66, 392.0];
-    const chordD7 = [146.83, 220.0, 261.63, 369.99];
-    const chordC = [130.81, 196.0, 261.63, 329.63];
-
-    const getChord = (idx: number): number[] => {
-      if (idx < 8) return chordG;
-      if (idx < 16) return chordD7;
-      if (idx < 20) return chordC;
-      if (idx < 24) return chordG;
-      if (idx < 28) return chordD7;
-      return chordG;
-    };
-
-    const tick = () => {
-      if (!this.bgPlaying || this.muted || !this.ctx) return;
-      if (this.ctx.state === 'suspended') {
-        this.bgTimer = window.setTimeout(tick, stepMs);
-        return;
-      }
-
-      const now = this.ctx.currentTime + 0.02;
-      const idx = this.bgStep % brassPhrase.length;
-      const [lead, third] = brassPhrase[idx];
-      const bassHz = guitarron[idx];
-
-      // 1. Warm mariachi twin trumpets in parallel thirds
-      if (lead > 0) {
-        const voices = [
-          { freq: lead, vol: 0.036 },
-          { freq: third, vol: 0.024 },
-        ];
-        for (const v of voices) {
-          const osc = this.ctx.createOscillator();
-          const filter = this.ctx.createBiquadFilter();
-          const gain = this.ctx.createGain();
-          const lfo = this.ctx.createOscillator();
-          const lfoGain = this.ctx.createGain();
-
-          osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(v.freq, now);
-
-          // Gentle brass vibrato
-          lfo.frequency.setValueAtTime(5.6, now);
-          lfoGain.gain.setValueAtTime(v.freq * 0.009, now);
-          lfo.connect(lfoGain).connect(osc.frequency);
-
-          // Warm muted-trumpet lowpass envelope
-          filter.type = 'lowpass';
-          filter.frequency.setValueAtTime(1100, now);
-          filter.frequency.linearRampToValueAtTime(2150, now + 0.04);
-          filter.frequency.exponentialRampToValueAtTime(1250, now + 0.18);
-          filter.Q.setValueAtTime(1.4, now);
-
-          gain.gain.setValueAtTime(0.001, now);
-          gain.gain.linearRampToValueAtTime(v.vol, now + 0.022);
-          gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.185);
-
-          osc.connect(filter).connect(gain).connect(this.ctx.destination);
-          osc.start(now);
-          lfo.start(now);
-          osc.stop(now + 0.195);
-          lfo.stop(now + 0.195);
-        }
-      }
-
-      // 2. Guitarrón acoustic bass pluck (warm deep body)
-      if (bassHz > 0) {
-        const bass = this.ctx.createOscillator();
-        const bFilter = this.ctx.createBiquadFilter();
-        const bGain = this.ctx.createGain();
-        bass.type = 'triangle';
-        bass.frequency.setValueAtTime(bassHz, now);
-        bFilter.type = 'lowpass';
-        bFilter.frequency.setValueAtTime(380, now);
-
-        bGain.gain.setValueAtTime(0.001, now);
-        bGain.gain.linearRampToValueAtTime(0.095, now + 0.012);
-        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-
-        bass.connect(bFilter).connect(bGain).connect(this.ctx.destination);
-        bass.start(now);
-        bass.stop(now + 0.32);
-      }
-
-      // 3. Vihuela strummed chord on the upbeat (classic Mexican "chac!")
-      if (idx % 2 === 1) {
-        const chord = getChord(idx);
-        chord.forEach((f, sIdx) => {
-          if (!this.ctx) return;
-          const t = now + sIdx * 0.008;
-          const osc = this.ctx.createOscillator();
-          const filter = this.ctx.createBiquadFilter();
-          const g = this.ctx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(f, t);
-          filter.type = 'bandpass';
-          filter.frequency.setValueAtTime(1400, t);
-          g.gain.setValueAtTime(0.001, t);
-          g.gain.linearRampToValueAtTime(0.022, t + 0.006);
-          g.gain.exponentialRampToValueAtTime(0.0008, t + 0.095);
-          osc.connect(filter).connect(g).connect(this.ctx.destination);
-          osc.start(t);
-          osc.stop(t + 0.105);
-        });
-      }
-
-      // 4. Crisp fiesta maraca / güiro shake
-      const len = Math.floor(this.ctx.sampleRate * 0.032);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-      }
-      const noise = this.ctx.createBufferSource();
-      noise.buffer = buf;
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(5200, now);
-      const sGain = this.ctx.createGain();
-      sGain.gain.setValueAtTime(idx % 2 === 1 ? 0.022 : 0.01, now);
-      sGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.032);
-      noise.connect(hp).connect(sGain).connect(this.ctx.destination);
-      noise.start(now);
-
-      this.bgStep += 1;
-      this.bgTimer = window.setTimeout(tick, stepMs);
-    };
-
-    tick();
+    if (this.bgBus) {
+      this.bgBus.gain.cancelScheduledValues(now);
+      this.bgBus.gain.setValueAtTime(this.bgBus.gain.value, now);
+      this.bgBus.gain.linearRampToValueAtTime(1.0, now + 0.28);
+    }
   }
 
   stopBackgroundMusic(): void {
     this.bgPlaying = false;
-    if (this.bgTimer !== null) {
-      window.clearTimeout(this.bgTimer);
-      this.bgTimer = null;
+    if (this.bgStopTimer !== null) {
+      window.clearTimeout(this.bgStopTimer);
+      this.bgStopTimer = null;
+    }
+
+    if (this.ctx && this.bgBus) {
+      const now = this.ctx.currentTime;
+      this.bgBus.gain.cancelScheduledValues(now);
+      this.bgBus.gain.setValueAtTime(this.bgBus.gain.value, now);
+      this.bgBus.gain.linearRampToValueAtTime(0, now + 0.16);
+    }
+
+    if (this.bgSource) {
+      const sourceToStop = this.bgSource;
+      this.bgStopTimer = window.setTimeout(() => {
+        this.bgStopTimer = null;
+        if (!this.bgPlaying && this.bgSource === sourceToStop) {
+          try {
+            sourceToStop.stop();
+          } catch {
+            // Already stopped
+          }
+          try {
+            sourceToStop.disconnect();
+          } catch {
+            // Already disconnected
+          }
+          this.bgSource = null;
+        }
+      }, 210);
     }
   }
 
@@ -229,7 +215,7 @@ export class HostAudio {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + 0.01;
     if (outcome === 'miss') {
       this.playWhoosh(ctx, now);
       return;
@@ -254,24 +240,29 @@ export class HostAudio {
   }
 
   private playCardboardThwack(ctx: AudioContext, now: number, power: number): void {
+    const out = this.getOutputNode(ctx);
     const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const gain = this.createSilentGain(ctx);
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(165 + power * 50, now);
     osc.frequency.exponentialRampToValueAtTime(48, now + 0.14);
 
-    gain.gain.setValueAtTime(0.45 * (0.55 + power * 0.45), now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.4 * (0.55 + power * 0.45), now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
+    gain.gain.linearRampToValueAtTime(0, now + 0.178);
 
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(out);
     osc.start(now);
-    osc.stop(now + 0.18);
+    osc.stop(now + 0.195);
 
     const bufLen = Math.floor(ctx.sampleRate * 0.12);
     const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
     const data = buffer.getChannelData(0);
+    const attackSamples = Math.max(1, Math.floor(bufLen * 0.08));
     for (let i = 0; i < bufLen; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.25));
+      const fadeIn = i < attackSamples ? i / attackSamples : 1;
+      data[i] = (Math.random() * 2 - 1) * fadeIn * Math.exp(-i / (bufLen * 0.25));
     }
 
     const noise = ctx.createBufferSource();
@@ -279,33 +270,42 @@ export class HostAudio {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1250, now);
-    filter.Q.setValueAtTime(1.1, now);
+    filter.frequency.setValueAtTime(900, now);
+    filter.Q.setValueAtTime(1.0, now);
 
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.32 * (0.5 + power * 0.5), now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    const nGain = this.createSilentGain(ctx);
+    nGain.gain.setValueAtTime(0, now);
+    nGain.gain.linearRampToValueAtTime(0.24 * (0.5 + power * 0.5), now + 0.006);
+    nGain.gain.linearRampToValueAtTime(0, now + 0.118);
 
-    noise.connect(filter).connect(nGain).connect(ctx.destination);
+    noise.connect(filter).connect(nGain).connect(out);
     noise.start(now);
   }
 
   private playBellAccent(ctx: AudioContext, now: number): void {
-    const freqs = [987.77, 1975.53, 2960];
-    freqs.forEach((f, idx) => {
+    const out = this.getOutputNode(ctx);
+    const partials: Array<[number, number]> = [
+      [698.46, 0.11],
+      [1046.5, 0.055],
+      [1396.91, 0.025],
+    ];
+    partials.forEach(([f, amp]) => {
       const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const gain = this.createSilentGain(ctx);
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, now);
-      gain.gain.setValueAtTime(0.16 / (idx + 1), now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-      osc.connect(gain).connect(ctx.destination);
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(amp, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.43);
+      gain.gain.linearRampToValueAtTime(0, now + 0.46);
+      osc.connect(gain).connect(out);
       osc.start(now);
-      osc.stop(now + 0.48);
+      osc.stop(now + 0.49);
     });
   }
 
   private playWhoosh(ctx: AudioContext, now: number): void {
+    const out = this.getOutputNode(ctx);
     const bufLen = Math.floor(ctx.sampleRate * 0.24);
     const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -319,140 +319,141 @@ export class HostAudio {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.setValueAtTime(780, now);
     filter.frequency.exponentialRampToValueAtTime(240, now + 0.24);
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    const gain = this.createSilentGain(ctx);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.2, now + 0.02);
+    gain.gain.linearRampToValueAtTime(0, now + 0.238);
 
-    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.connect(filter).connect(gain).connect(out);
     src.start(now);
 
     const osc = ctx.createOscillator();
-    const oGain = ctx.createGain();
+    const oGain = this.createSilentGain(ctx);
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(520, now + 0.04);
-    osc.frequency.exponentialRampToValueAtTime(290, now + 0.22);
-    oGain.gain.setValueAtTime(0.08, now + 0.04);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    osc.connect(oGain).connect(ctx.destination);
+    osc.frequency.setValueAtTime(480, now + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.22);
+    oGain.gain.setValueAtTime(0, now + 0.04);
+    oGain.gain.linearRampToValueAtTime(0.07, now + 0.06);
+    oGain.gain.linearRampToValueAtTime(0, now + 0.235);
+    osc.connect(oGain).connect(out);
     osc.start(now + 0.04);
-    osc.stop(now + 0.25);
+    osc.stop(now + 0.26);
   }
 
   private playPinataBreak(ctx: AudioContext, now: number): void {
+    const out = this.getOutputNode(ctx);
     this.playCardboardThwack(ctx, now, 1);
 
     const bufLen = Math.floor(ctx.sampleRate * 0.45);
     const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
     const data = buffer.getChannelData(0);
+    const attackSamples = Math.max(1, Math.floor(bufLen * 0.04));
     for (let i = 0; i < bufLen; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.35));
+      const fadeIn = i < attackSamples ? i / attackSamples : 1;
+      data[i] = (Math.random() * 2 - 1) * fadeIn * Math.exp(-i / (bufLen * 0.35));
     }
     const noise = ctx.createBufferSource();
     noise.buffer = buffer;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2200, now);
-    filter.frequency.exponentialRampToValueAtTime(300, now + 0.42);
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(260, now + 0.42);
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.5, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-    noise.connect(filter).connect(gain).connect(ctx.destination);
+    const gain = this.createSilentGain(ctx);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.36, now + 0.01);
+    gain.gain.linearRampToValueAtTime(0, now + 0.445);
+    noise.connect(filter).connect(gain).connect(out);
     noise.start(now);
 
-    const chimes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+    const chimes = [349.23, 440.0, 523.25, 659.25, 698.46, 880.0];
     chimes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'triangle';
-      const t = now + 0.1 + idx * 0.055;
+      const g = this.createSilentGain(ctx);
+      osc.type = 'sine';
+      const t = now + 0.1 + idx * 0.06;
       osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.14, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-      osc.connect(g).connect(ctx.destination);
+      const damp = Math.min(1, 560 / freq);
+      const peak = 0.095 * (0.4 + 0.6 * damp);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.016);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.43);
+      g.gain.linearRampToValueAtTime(0, t + 0.46);
+      osc.connect(g).connect(out);
       osc.start(t);
-      osc.stop(t + 0.48);
+      osc.stop(t + 0.49);
     });
   }
 
-  /** Joyful fiesta victory celebration loop when the piñata breaks */
+  /** Warm pre-rendered fiesta victory celebration loop when the piñata breaks */
   startCelebrationMusic(): void {
     this.stopCelebrationMusic();
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const melody: Array<[number, number]> = [
-      [523.25, 0.5], [659.25, 0.5], [783.99, 0.5], [1046.5, 1.0],
-      [880.0, 0.5], [783.99, 0.5], [659.25, 0.5], [783.99, 1.0],
-      [698.46, 0.5], [659.25, 0.5], [587.33, 0.5], [659.25, 0.5],
-      [783.99, 0.5], [880.0, 0.5], [987.77, 0.5], [1046.5, 1.5],
-      [1046.5, 0.5], [987.77, 0.5], [880.0, 0.5], [783.99, 0.5],
-      [880.0, 0.5], [783.99, 0.5], [659.25, 0.5], [523.25, 1.0],
-    ];
+    const celDest = this.celebrationBus ?? this.getOutputNode(ctx);
+    const buffer = this.getCelebrationBuffer(ctx);
+    const now = ctx.currentTime + 0.25;
 
-    const beatSec = 0.21;
-    let loopCount = 0;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(celDest);
+    src.start(now);
+    this.celSource = src;
 
-    const schedulePass = () => {
-      if (this.muted || !this.ctx) return;
-      const start = this.ctx.currentTime + 0.05;
-      let cursor = 0;
+    if (this.celebrationBus) {
+      this.celebrationBus.gain.cancelScheduledValues(ctx.currentTime);
+      this.celebrationBus.gain.setValueAtTime(0, ctx.currentTime);
+      this.celebrationBus.gain.setValueAtTime(0, now);
+      this.celebrationBus.gain.linearRampToValueAtTime(1.0, now + 0.22);
+    }
 
-      melody.forEach(([freq, beats], idx) => {
-        if (!this.ctx) return;
-        const t = start + cursor * beatSec;
-        const dur = beats * beatSec;
-
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
-
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(2400, t);
-
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.11, t + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.92);
-
-        osc.connect(filter).connect(gain).connect(this.ctx.destination);
-        osc.start(t);
-        osc.stop(t + dur);
-
-        if (idx % 2 === 0) {
-          const bass = this.ctx.createOscillator();
-          const bGain = this.ctx.createGain();
-          bass.type = 'triangle';
-          const bassFreq = idx % 4 === 0 ? 130.81 : 196.0;
-          bass.frequency.setValueAtTime(bassFreq, t);
-          bGain.gain.setValueAtTime(0.14, t);
-          bGain.gain.exponentialRampToValueAtTime(0.001, t + beatSec * 0.85);
-          bass.connect(bGain).connect(this.ctx.destination);
-          bass.start(t);
-          bass.stop(t + beatSec * 0.9);
-        }
-
-        cursor += beats;
-      });
-
-      loopCount += 1;
-      if (loopCount < 3) {
-        this.musicTimer = window.setTimeout(schedulePass, cursor * beatSec * 1000);
-      }
-    };
-
-    this.musicTimer = window.setTimeout(schedulePass, 320);
+    // Play cleanly for 2 full loops (~11.5s) then fade out automatically
+    const playMs = Math.round(buffer.duration * 2 * 1000);
+    this.celAutoEndTimer = window.setTimeout(() => {
+      this.celAutoEndTimer = null;
+      this.stopCelebrationMusic();
+    }, playMs);
   }
 
   stopCelebrationMusic(): void {
-    if (this.musicTimer !== null) {
-      window.clearTimeout(this.musicTimer);
-      this.musicTimer = null;
+    if (this.celAutoEndTimer !== null) {
+      window.clearTimeout(this.celAutoEndTimer);
+      this.celAutoEndTimer = null;
+    }
+    if (this.celStopTimer !== null) {
+      window.clearTimeout(this.celStopTimer);
+      this.celStopTimer = null;
+    }
+
+    if (this.ctx && this.celebrationBus) {
+      const now = this.ctx.currentTime;
+      this.celebrationBus.gain.cancelScheduledValues(now);
+      this.celebrationBus.gain.setValueAtTime(this.celebrationBus.gain.value, now);
+      this.celebrationBus.gain.linearRampToValueAtTime(0, now + 0.16);
+    }
+
+    if (this.celSource) {
+      const sourceToStop = this.celSource;
+      this.celSource = null;
+      this.celStopTimer = window.setTimeout(() => {
+        this.celStopTimer = null;
+        try {
+          sourceToStop.stop();
+        } catch {
+          // Already stopped
+        }
+        try {
+          sourceToStop.disconnect();
+        } catch {
+          // Already disconnected
+        }
+      }, 210);
     }
   }
 }
