@@ -171,6 +171,22 @@ export const HostView: React.FC = () => {
 
     const onRoomState = (next: RoomState) => {
       setRoomState(next);
+      if (next.phase !== 'broken') {
+        setShowVictoryModal(false);
+        audioRef.current?.stopCelebrationMusic();
+      }
+    };
+
+    const onPlayTurnSong = () => {
+      audioRef.current?.unlock();
+      const dur = ytPlayerRef.current?.playFromStart() ?? null;
+      if (dur) {
+        setSongProgress({ currentSec: 0, durationSec: dur });
+        const cur = roomStateRef.current;
+        if (cur) {
+          socket.emit('turn:update_duration', { roomCode: cur.code, durationSec: dur });
+        }
+      }
     };
 
     const onEvaluateSwing = (event: ServerSwingEvent) => {
@@ -219,6 +235,7 @@ export const HostView: React.FC = () => {
 
     socket.on('room:state', onRoomState);
     socket.on('host:evaluate_swing', onEvaluateSwing);
+    socket.on('host:play_turn_song', onPlayTurnSong);
     socket.on('pinata:hit_result', onHitResult);
     socket.on('game:restarted', onRestarted);
 
@@ -226,6 +243,7 @@ export const HostView: React.FC = () => {
       socket.off('connect', createOrRejoin);
       socket.off('room:state', onRoomState);
       socket.off('host:evaluate_swing', onEvaluateSwing);
+      socket.off('host:play_turn_song', onPlayTurnSong);
       socket.off('pinata:hit_result', onHitResult);
       socket.off('game:restarted', onRestarted);
     };
@@ -466,7 +484,7 @@ export const HostView: React.FC = () => {
         <YouTubeSongPlayer
           ref={ytPlayerRef}
           videoId={roomState.config.turnYoutubeVideoId}
-          active={roomState.turnActive && roomState.phase === 'playing'}
+          active={roomState.turnActive && roomState.turnEndsAt !== null && roomState.phase === 'playing'}
           muted={muted}
           onDurationKnown={handleSongDurationKnown}
           onProgress={(currentSec, durationSec) => setSongProgress({ currentSec, durationSec })}
@@ -483,6 +501,7 @@ export const HostView: React.FC = () => {
           onEndTurn={handleEndTurn}
           onSelectPlayer={handleSelectPlayer}
           onRemovePlayer={handleRemovePlayer}
+          onToggleContinuous={(continuous) => handleUpdateConfig({ continuousMode: continuous })}
         />
       )}
 

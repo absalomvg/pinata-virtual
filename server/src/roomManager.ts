@@ -203,9 +203,15 @@ export class RoomManager {
       room.swingsLeftInTurn = room.config.swingsPerTurn;
     }
 
-    // Stay paused (turnActive = false) until Host presses "Iniciar Turno" so everyone can register cleanly
+    // Stay paused (turnActive = false) until Host/Player starts the song turn,
+    // unless continuousMode is enabled.
     if (room.phase === 'lobby') {
       room.phase = 'playing';
+    }
+    if (room.config.continuousMode && !room.turnActive) {
+      room.turnActive = true;
+      room.turnStartedAt = Date.now();
+      room.turnEndsAt = null;
     }
 
     return { ok: true, playerId, state: this.toPublicState(room) };
@@ -237,10 +243,17 @@ export class RoomManager {
     if (!room) return null;
 
     const durabilityChanged = patch.durability && patch.durability !== room.config.durability;
-    const presetChanged = patch.presetId && patch.presetId !== room.config.presetId;
+    const presetChanged =
+      (patch.presetId && patch.presetId !== room.config.presetId) ||
+      Boolean(patch.customData && patch.customData !== room.config.customData);
 
     room.config = { ...room.config, ...patch };
     room.lastActivityAt = Date.now();
+
+    // If the piñata was broken and host picks a new piñata style/photo, automatically hang it fresh!
+    if (room.phase === 'broken' && presetChanged) {
+      return this.restartRound(room.code);
+    }
 
     if (durabilityChanged || (presetChanged && room.totalHitsReceived === 0)) {
       const nextMax = rollDurabilityHp(room.config.durability, this.rng);
@@ -249,6 +262,16 @@ export class RoomManager {
     }
     if (patch.swingsPerTurn && room.swingsLeftInTurn > patch.swingsPerTurn) {
       room.swingsLeftInTurn = patch.swingsPerTurn;
+    }
+
+    if (patch.continuousMode === true && room.phase === 'playing') {
+      if (room.players.some((p) => p.connected)) {
+        room.turnActive = true;
+        room.turnStartedAt = Date.now();
+        room.turnEndsAt = null;
+      }
+    } else if (patch.continuousMode === false && room.turnActive && room.turnEndsAt === null) {
+      this.stopTurnInternal(room);
     }
 
     return this.toPublicState(room);
@@ -535,6 +558,11 @@ export class RoomManager {
     room.swingsLeftInTurn = room.config.swingsPerTurn;
     if (hasConnected) {
       this.selectNextConnectedPlayer(room);
+      if (room.config.continuousMode) {
+        room.turnActive = true;
+        room.turnStartedAt = Date.now();
+        room.turnEndsAt = null;
+      }
     }
 
     room.lastActivityAt = Date.now();

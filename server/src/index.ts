@@ -131,8 +131,22 @@ io.on('connection', (socket) => {
     io.to(resolved.state.code).emit('room:state', resolved.state);
   });
 
-  socket.on('turn:start', (payload: { roomCode: string; durationSec?: number }) => {
+  socket.on('turn:start', (payload: { roomCode: string; durationSec?: number; fromMobile?: boolean }) => {
     const state = rooms.startTurn(payload.roomCode, payload.durationSec);
+    if (state) {
+      io.to(state.code).emit('room:state', state);
+      if (payload.fromMobile) {
+        const hostId = rooms.getHostSocketId(state.code);
+        if (hostId) {
+          io.to(hostId).emit('host:play_turn_song', { roomCode: state.code });
+        }
+      }
+    }
+  });
+
+  socket.on('player:leave', (payload: { roomCode: string; playerId: string }) => {
+    const state = rooms.removePlayer(payload.roomCode, payload.playerId);
+    socket.leave(payload.roomCode.toUpperCase());
     if (state) {
       io.to(state.code).emit('room:state', state);
     }

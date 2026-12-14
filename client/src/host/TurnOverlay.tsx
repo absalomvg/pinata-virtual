@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FastForward, Music2, Play, Square, Users, X } from 'lucide-react';
+import { FastForward, Infinity as InfinityIcon, Music2, Play, Square, Users, X } from 'lucide-react';
 import type { RoomState } from '../../../shared/types';
 
 interface TurnOverlayProps {
@@ -9,6 +9,7 @@ interface TurnOverlayProps {
   onEndTurn: () => void;
   onSelectPlayer: (playerId: string) => void;
   onRemovePlayer: (playerId: string) => void;
+  onToggleContinuous: (continuous: boolean) => void;
 }
 
 function formatTime(sec: number): string {
@@ -25,6 +26,7 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
   onEndTurn,
   onSelectPlayer,
   onRemovePlayer,
+  onToggleContinuous,
 }) => {
   const [now, setNow] = useState(() => Date.now());
 
@@ -60,12 +62,35 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
             <Users className="w-4 h-4" />
             <span>Participantes ({connectedPlayers.length})</span>
           </div>
-          {activePlayer && roomState.turnActive && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/40 text-[11px] font-bold text-emerald-200">
-              <Music2 className="w-3 h-3 animate-pulse" />
-              {formatTime(remainingSec)}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onToggleContinuous(!roomState.config.continuousMode)}
+              title="Cambiar entre turnos con canción o golpeo libre continuo"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                roomState.config.continuousMode
+                  ? 'bg-cyan-400/20 border-cyan-400/50 text-cyan-200'
+                  : 'bg-white/8 border-white/15 text-white/70 hover:text-white'
+              }`}
+            >
+              {roomState.config.continuousMode ? (
+                <>
+                  <InfinityIcon className="w-3 h-3" />
+                  Libre
+                </>
+              ) : (
+                <>
+                  <Music2 className="w-3 h-3" />
+                  Canción
+                </>
+              )}
+            </button>
+            {activePlayer && roomState.turnActive && roomState.turnEndsAt !== null && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/40 text-[11px] font-bold text-emerald-200">
+                {formatTime(remainingSec)}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Empty state waiting for QR scans */}
@@ -139,8 +164,8 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
               })}
             </div>
 
-            {/* Song progress bar during active turn */}
-            {roomState.turnActive && activePlayer && (
+            {/* Song progress bar during active timed turn */}
+            {roomState.turnActive && activePlayer && roomState.turnEndsAt !== null && (
               <div className="space-y-1.5 pt-0.5">
                 <div className="flex items-center justify-between text-[11px] text-white/75">
                   <span className="font-bold truncate">
@@ -160,7 +185,7 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
             )}
 
             {/* Primary Start / Stop Turn Button */}
-            {activePlayer && (
+            {activePlayer && !roomState.config.continuousMode && (
               <div className="flex items-center gap-2 pt-0.5">
                 {!roomState.turnActive ? (
                   <button

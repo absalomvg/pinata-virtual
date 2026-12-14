@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Hand,
+  LogOut,
   Music2,
+  Play,
   RefreshCw,
   ShieldAlert,
   Smartphone,
@@ -257,6 +259,33 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
     getSocket().emit('turn:next', { roomCode: roomState.code });
   };
 
+  const handleStartMyTurn = () => {
+    if (!roomState) return;
+    feedbackRef.current?.unlock();
+    if (sensorStatus !== 'active') {
+      void activateSensors();
+    }
+    getSocket().emit('turn:start', {
+      roomCode: roomState.code,
+      fromMobile: true,
+    });
+  };
+
+  const handleLeaveRoom = () => {
+    if (roomState && playerId) {
+      getSocket().emit('player:leave', {
+        roomCode: roomState.code,
+        playerId,
+      });
+    }
+    sensorRef.current?.stop();
+    setSensorStatus('idle');
+    setPlayerId(null);
+    setRoomState(null);
+    setLastOutcome(null);
+    setJoinError(null);
+  };
+
   // Fallback touch/swipe strike handler
   const handlePadPointerDown = (e: React.PointerEvent) => {
     feedbackRef.current?.unlock();
@@ -489,6 +518,15 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
                 ? 'Palo'
                 : 'Bonk'}
           </button>
+          <button
+            type="button"
+            onClick={handleLeaveRoom}
+            className="p-2 rounded-full bg-white/10 hover:bg-red-500/30 border border-white/15 text-white/75"
+            aria-label="Salir y volver al inicio"
+            title="Salir y volver al inicio"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
@@ -520,24 +558,30 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               </p>
             </div>
 
-            {/* Live song countdown progress bar during turn */}
-            <div className="w-full max-w-xs space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-bold">
-                <span className="inline-flex items-center gap-1.5 text-amber-300">
-                  <Music2 className="w-3.5 h-3.5 animate-pulse" />
-                  ¡Mientras suena la canción!
-                </span>
-                {secondsRemaining !== null && (
-                  <span className="font-mono text-white">{secondsRemaining}s</span>
-                )}
+            {/* Live song countdown progress bar (or continuous badge) */}
+            {roomState.turnEndsAt !== null ? (
+              <div className="w-full max-w-xs space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="inline-flex items-center gap-1.5 text-amber-300">
+                    <Music2 className="w-3.5 h-3.5 animate-pulse" />
+                    ¡Mientras suena la canción!
+                  </span>
+                  {secondsRemaining !== null && (
+                    <span className="font-mono text-white">{secondsRemaining}s</span>
+                  )}
+                </div>
+                <div className="w-full h-2.5 rounded-full bg-black/45 overflow-hidden border border-white/15">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 transition-all duration-200"
+                    style={{ width: `${songProgressPct}%` }}
+                  />
+                </div>
               </div>
-              <div className="w-full h-2.5 rounded-full bg-black/45 overflow-hidden border border-white/15">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 transition-all duration-200"
-                  style={{ width: `${songProgressPct}%` }}
-                />
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-400/15 border border-cyan-300/35 text-cyan-200 text-xs font-bold">
+                ♾️ Modo libre · ¡Golpea sin límite hasta romperla!
               </div>
-            </div>
+            )}
 
             {/* Interactive Swipe/Tap Strike Pad + Live Gyro Gauge */}
             <div
@@ -605,7 +649,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
             )}
           </>
         ) : isSelectedNext ? (
-          <div className="space-y-4 max-w-xs">
+          <div className="space-y-4 max-w-xs w-full">
             <div className="w-20 h-20 rounded-full bg-amber-400/20 border-2 border-amber-300/60 mx-auto flex items-center justify-center text-4xl animate-pulse">
               🏏
             </div>
@@ -615,14 +659,25 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               </p>
               <h2 className="text-3xl font-black">Prepárate 🎵</h2>
               <p className="text-sm text-white/80 leading-relaxed">
-                Tu celular se activará automáticamente en cuanto presionen{' '}
-                <strong>Iniciar turno</strong> en la pantalla y comience la canción.
+                Presiona abajo para iniciar tu turno con la canción o espera a que lo inicien desde
+                la pantalla principal.
               </p>
             </div>
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 text-xs text-white/80">
-              <Music2 className="w-3.5 h-3.5 text-amber-300" />
-              Sujeta bien tu celular y ponte en posición
-            </div>
+            <button
+              type="button"
+              onClick={handleStartMyTurn}
+              className="w-full py-4 px-5 rounded-2xl font-black text-base bg-gradient-to-r from-[#0ACF83] via-[#1ABCFE] to-[#A259FF] text-slate-950 shadow-lg shadow-emerald-500/25 active:scale-[0.98] transition inline-flex items-center justify-center gap-2"
+            >
+              <Play className="w-5 h-5 fill-current" />
+              ¡Iniciar mi turno ahora!
+            </button>
+            <button
+              type="button"
+              onClick={handleLeaveRoom}
+              className="text-xs font-semibold text-white/55 hover:text-white underline underline-offset-4"
+            >
+              Volver al inicio / cambiar ajustes
+            </button>
           </div>
         ) : (
           <div className="space-y-4 max-w-xs">

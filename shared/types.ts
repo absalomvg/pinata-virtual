@@ -38,6 +38,8 @@ export interface PinataConfig {
   turnYoutubeVideoId: string;
   /** When true, player can swing freely until the turn song finishes */
   unlimitedSwingsDuringSong: boolean;
+  /** When true, active player can swing continuously without waiting for the Start Turn button */
+  continuousMode: boolean;
   defaultSound: FeedbackSound;
   customData?: CustomPinataData | null;
 }
@@ -165,6 +167,7 @@ export const DEFAULT_PINATA_CONFIG: PinataConfig = {
   turnSeconds: 45,
   turnYoutubeVideoId: DEFAULT_YOUTUBE_VIDEO_ID,
   unlimitedSwingsDuringSong: true,
+  continuousMode: false,
   defaultSound: 'boxing_bell',
   customData: null,
 };
