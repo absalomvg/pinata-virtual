@@ -4,6 +4,8 @@ export type CustomPinataShape = 'drum' | 'silhouette' | 'star_badge' | 'heart';
 
 export type EvasionDifficulty = 'off' | 'easy' | 'normal' | 'hard';
 
+export type StrikeZoneMode = 'classic' | 'small' | 'triple';
+
 export type DurabilityPreset = 'quick' | 'classic' | 'epic';
 
 export type TurnMode = 'queue' | 'pass_phone';
@@ -30,6 +32,7 @@ export interface CustomPinataData {
 export interface PinataConfig {
   presetId: PinataPresetId;
   evasion: EvasionDifficulty;
+  strikeZoneMode: StrikeZoneMode;
   durability: DurabilityPreset;
   turnMode: TurnMode;
   swingsPerTurn: number;
@@ -161,6 +164,7 @@ export const DEFAULT_YOUTUBE_VIDEO_ID = '4zpwneFV0CQ';
 export const DEFAULT_PINATA_CONFIG: PinataConfig = {
   presetId: 'figma',
   evasion: 'hard',
+  strikeZoneMode: 'classic',
   durability: 'epic',
   turnMode: 'queue',
   swingsPerTurn: 5,

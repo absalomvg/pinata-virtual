@@ -76,6 +76,7 @@ export const HostView: React.FC = () => {
   const [showVictoryModal, setShowVictoryModal] = useState(false);
 
   const lastLoadedPresetKeyRef = useRef<string>('');
+  const lastTurnStartedAtRef = useRef<number | null>(null);
   const roomStateRef = useRef<RoomState | null>(null);
   roomStateRef.current = roomState;
 
@@ -110,7 +111,7 @@ export const HostView: React.FC = () => {
     }).then(setQrDataUrl);
   }, [joinUrl]);
 
-  // Sync piñata model & evasion difficulty when room config updates
+  // Sync piñata model, evasion difficulty & strike zone mode when room config updates
   useEffect(() => {
     if (!roomState || !sceneRef.current) return;
     const key = `${roomState.config.presetId}|${roomState.config.customData?.imageDataUrl?.slice(0, 48) ?? ''}|${roomState.config.customData?.shape ?? ''}`;
@@ -120,7 +121,17 @@ export const HostView: React.FC = () => {
       sceneRef.current.setDamageStage(roomState.damageStage);
     }
     sceneRef.current.setEvasionDifficulty(roomState.config.evasion);
+    sceneRef.current.setStrikeZoneMode(roomState.config.strikeZoneMode ?? 'classic');
   }, [roomState]);
+
+  // Reposition the 3 dynamic strike zone circles on each new turn
+  useEffect(() => {
+    const startedAt = roomState?.turnStartedAt ?? null;
+    if (startedAt !== null && startedAt !== lastTurnStartedAtRef.current) {
+      lastTurnStartedAtRef.current = startedAt;
+      sceneRef.current?.shuffleStrikeZones();
+    }
+  }, [roomState?.turnStartedAt]);
 
   const pushCallout = useCallback((result: HitResultPayload) => {
     const id = `${result.swingId}-${Date.now()}`;
@@ -677,14 +688,14 @@ export const HostView: React.FC = () => {
             className="w-full max-w-sm rounded-3xl bg-[#180e2e] border border-white/20 p-6 text-center space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-black text-amber-300">
-                Escanea para usar tu celular como palo 🏏
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-black text-amber-300 text-left leading-snug">
+                Escanea para usar tu celular como palo de piñata 🏏
               </span>
               <button
                 type="button"
                 onClick={() => setQrExpanded(false)}
-                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20"
+                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

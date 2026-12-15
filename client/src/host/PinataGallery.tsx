@@ -8,6 +8,7 @@ import {
   type FeedbackSound,
   type PinataConfig,
   type PinataPresetId,
+  type StrikeZoneMode,
   type TurnMode,
 } from '../../../shared/types';
 import { buildCustomPinataFromImage, fileToDataUrl } from '../lib/imageToPinata';
@@ -317,6 +318,50 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
 
         {/* Game Rules */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5 sm:col-span-2">
+            <label className="text-xs font-bold uppercase tracking-wider text-white/65">
+              Zona de golpe (círculos de activación)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'classic',
+                    label: '🎯 Clásico',
+                    desc: '1 círculo grande al centro',
+                  },
+                  {
+                    id: 'small',
+                    label: '🔴 Precisión',
+                    desc: '1 círculo pequeño al centro',
+                  },
+                  {
+                    id: 'triple',
+                    label: '✨ 3 Puntos',
+                    desc: '3 círculos que cambian cada turno',
+                  },
+                ] as Array<{ id: StrikeZoneMode; label: string; desc: string }>
+              ).map((opt) => {
+                const selected = (config.strikeZoneMode ?? 'classic') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateConfig({ strikeZoneMode: opt.id })}
+                    className={`text-left px-3 py-2.5 rounded-xl border transition ${
+                      selected
+                        ? 'bg-emerald-400/20 border-emerald-400 text-emerald-100 shadow-sm'
+                        : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">{opt.label}</div>
+                    <div className="text-[11px] opacity-75 mt-0.5">{opt.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="space-y-1.5">
             <label className="text-xs font-bold uppercase tracking-wider text-white/65">
               Movimiento de evasión (cuerda)

@@ -1,4 +1,10 @@
-import type { EvasionDifficulty } from '../../../shared/types';
+import type { EvasionDifficulty, StrikeZoneMode } from '../../../shared/types';
+
+export interface StrikeZoneCircle {
+  x: number;
+  y: number;
+  radius: number;
+}
 
 export interface PinataPose {
   /** World position of piñata center */
@@ -18,6 +24,10 @@ export interface PinataPose {
   scaleZ: number;
   /** Whether the piñata is currently within striking distance */
   inStrikeZone: boolean;
+  /** Index of the strike zone circle currently containing the piñata (-1 if none) */
+  activeZoneIndex: number;
+  /** Active strike zone circles in piñata-plane XY coordinates */
+  strikeZones: StrikeZoneCircle[];
   /** Whether a rope yank is actively pulling it upward */
   isDodging: boolean;
   /** Normalized speed for animating hanging streamers */
@@ -71,6 +81,8 @@ const EVASION_PRESETS: Record<EvasionDifficulty, EvasionParams> = {
 
 export class PhysicsRig {
   private difficulty: EvasionDifficulty = 'hard';
+  private strikeZoneMode: StrikeZoneMode = 'classic';
+  private strikeZones: StrikeZoneCircle[] = [{ x: 0, y: 0.78, radius: 1.42 }];
   private rng: () => number;
 
   // Pendulum state
@@ -101,17 +113,113 @@ export class PhysicsRig {
   private posY = 0.8;
   private posZ = 0;
 
-  constructor(options?: { difficulty?: EvasionDifficulty; rng?: () => number }) {
+  constructor(options?: {
+    difficulty?: EvasionDifficulty;
+    strikeZoneMode?: StrikeZoneMode;
+    rng?: () => number;
+  }) {
     this.difficulty = options?.difficulty ?? 'hard';
     this.rng = options?.rng ?? Math.random;
+    this.strikeZoneMode = options?.strikeZoneMode ?? 'classic';
+    this.strikeZones = this.buildStrikeZones(this.strikeZoneMode);
   }
 
   setDifficulty(difficulty: EvasionDifficulty): void {
+    const prev = this.difficulty;
     this.difficulty = difficulty;
     if (difficulty === 'off') {
       this.targetLift = 0;
       this.yankTimer = 0;
     }
+    if (prev !== difficulty && this.strikeZoneMode === 'triple') {
+      this.strikeZones = this.buildStrikeZones('triple');
+    }
+  }
+
+  setStrikeZoneMode(mode: StrikeZoneMode): void {
+    if (this.strikeZoneMode === mode) return;
+    this.strikeZoneMode = mode;
+    this.strikeZones = this.buildStrikeZones(mode);
+  }
+
+  getStrikeZoneMode(): StrikeZoneMode {
+    return this.strikeZoneMode;
+  }
+
+  getStrikeZones(): StrikeZoneCircle[] {
+    return this.strikeZones.map((z) => ({ ...z }));
+  }
+
+  /** Reposition the 3 small strike circles for a fresh turn */
+  shuffleStrikeZones(): void {
+    if (this.strikeZoneMode !== 'triple') return;
+    const prev = this.strikeZones;
+    let best = this.buildStrikeZones('triple');
+    let bestMovement = this.measureLayoutMovement(prev, best);
+
+    // Pick a layout that visibly shifts compared to the previous turn
+    for (let attempt = 0; attempt < 6 && bestMovement < 0.35; attempt++) {
+      const candidate = this.buildStrikeZones('triple');
+      const move = this.measureLayoutMovement(prev, candidate);
+      if (move > bestMovement) {
+        best = candidate;
+        bestMovement = move;
+      }
+    }
+    this.strikeZones = best;
+  }
+
+  private measureLayoutMovement(a: StrikeZoneCircle[], b: StrikeZoneCircle[]): number {
+    if (a.length !== b.length || a.length === 0) return 1;
+    let total = 0;
+    for (let i = 0; i < a.length; i++) {
+      total += Math.hypot(a[i].x - b[i].x, a[i].y - b[i].y);
+    }
+    return total / a.length;
+  }
+
+  private buildStrikeZones(mode: StrikeZoneMode): StrikeZoneCircle[] {
+    if (mode === 'classic') {
+      return [{ x: 0, y: 0.78, radius: 1.42 }];
+    }
+    if (mode === 'small') {
+      return [{ x: 0, y: 0.82, radius: 0.78 }];
+    }
+
+    // 'triple': 3 small circles distributed across left / center / right bands
+    // inside the piñata's reachable central sweep (y in [0.72, 1.32])
+    const radius = 0.56;
+    const spread = this.difficulty === 'easy' ? 0.72 : 1.0;
+    const randRange = (min: number, max: number) => min + this.rng() * (max - min);
+
+    const bands: Array<[number, number, number, number]> = [
+      [-1.48 * spread, -0.88 * spread, 0.76, 1.3],
+      [-0.32 * spread, 0.32 * spread, 0.72, 1.18],
+      [0.88 * spread, 1.48 * spread, 0.76, 1.3],
+    ];
+
+    const minCenterDist = radius * 2 + 0.08;
+    const chosen: StrikeZoneCircle[] = [];
+
+    for (const [xMin, xMax, yMin, yMax] of bands) {
+      let picked: StrikeZoneCircle = {
+        x: Number(((xMin + xMax) * 0.5).toFixed(2)),
+        y: Number(((yMin + yMax) * 0.5).toFixed(2)),
+        radius,
+      };
+      for (let attempt = 0; attempt < 18; attempt++) {
+        const cx = randRange(xMin, xMax);
+        const cy = randRange(yMin, yMax);
+        const overlaps = chosen.some((c) => Math.hypot(c.x - cx, c.y - cy) < minCenterDist);
+        if (!overlaps) {
+          picked = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), radius };
+          break;
+        }
+      }
+      chosen.push(picked);
+    }
+
+    return chosen;
   }
 
   reset(): void {
@@ -224,7 +332,8 @@ export class PhysicsRig {
 
     this.updateWorldPosition();
 
-    const inStrikeZone = this.isInStrikeZone();
+    const activeZoneIndex = this.findActiveStrikeZoneIndex();
+    const inStrikeZone = this.difficulty === 'off' || activeZoneIndex !== -1;
     const motionEnergy = Math.min(
       3,
       Math.hypot(this.velZ, this.velX) * 0.45 + Math.abs(this.spinVelY) * 0.16,
@@ -245,6 +354,8 @@ export class PhysicsRig {
       scaleY: 1 - s * 0.65,
       scaleZ: 1 + s * 0.55,
       inStrikeZone,
+      activeZoneIndex,
+      strikeZones: this.strikeZones,
       isDodging: this.currentLift > 0.75,
       motionEnergy,
     };
@@ -258,32 +369,59 @@ export class PhysicsRig {
     this.posZ = Math.sin(this.angleX) * this.ropeLength;
   }
 
-  isInStrikeZone(): boolean {
-    if (this.difficulty === 'off') return true;
-    return Math.abs(this.posX) <= 1.48 && this.posY <= 1.82 && this.posY >= -0.7;
+  private findActiveStrikeZoneIndex(): number {
+    if (this.posY > 1.95) return -1;
+    let bestIdx = -1;
+    let bestNormDist = Infinity;
+    for (let i = 0; i < this.strikeZones.length; i++) {
+      const zone = this.strikeZones[i];
+      const dist = Math.hypot(this.posX - zone.x, this.posY - zone.y);
+      if (dist <= zone.radius) {
+        const norm = dist / zone.radius;
+        if (norm < bestNormDist) {
+          bestNormDist = norm;
+          bestIdx = i;
+        }
+      }
+    }
+    return bestIdx;
   }
 
-  evaluateSwing(dirX: number, _dirY: number, power: number): SwingCheckResult {
+  isInStrikeZone(): boolean {
+    if (this.difficulty === 'off') return true;
+    return this.findActiveStrikeZoneIndex() !== -1;
+  }
+
+  evaluateSwing(_dirX: number, _dirY: number, power: number): SwingCheckResult {
     if (this.difficulty === 'off') {
       return { hit: true, sweetSpot: power >= 0.78, distanceFromCenter: 0 };
     }
 
-    // Effective strike center shifts slightly toward the player's swing side
-    const aimX = dirX * 0.35;
-    const dx = this.posX - aimX;
-    const dy = this.posY - 0.8;
-    const dist = Math.hypot(dx * 0.95, dy * 1.15);
-
     // If pulled up out of reach, always miss!
-    if (this.posY > 1.88) {
-      return { hit: false, sweetSpot: false, distanceFromCenter: dist };
+    if (this.posY > 1.95) {
+      return {
+        hit: false,
+        sweetSpot: false,
+        distanceFromCenter: Number(Math.hypot(this.posX, this.posY - 0.8).toFixed(2)),
+      };
     }
 
-    const reachRadius =
-      this.difficulty === 'easy' ? 1.72 : this.difficulty === 'normal' ? 1.36 : 1.06;
+    let closestDist = Infinity;
+    let closestZone: StrikeZoneCircle | null = null;
+    for (const zone of this.strikeZones) {
+      const dist = Math.hypot(this.posX - zone.x, this.posY - zone.y);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestZone = zone;
+      }
+    }
 
-    const hit = dist <= reachRadius;
-    const sweetSpot = hit && dist <= reachRadius * 0.42;
-    return { hit, sweetSpot, distanceFromCenter: Number(dist.toFixed(2)) };
+    if (!closestZone) {
+      return { hit: false, sweetSpot: false, distanceFromCenter: 0 };
+    }
+
+    const hit = closestDist <= closestZone.radius;
+    const sweetSpot = hit && closestDist <= closestZone.radius * 0.46;
+    return { hit, sweetSpot, distanceFromCenter: Number(closestDist.toFixed(2)) };
   }
 }

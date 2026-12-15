@@ -412,13 +412,13 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
           <div className="text-center space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-medium text-amber-300">
               <Smartphone className="w-3.5 h-3.5" />
-              Controlador "El Palo"
+              Controlador "Palo de Piñata"
             </div>
             <h1 className="text-3xl font-black tracking-tight">
               ¡Dale a la Piñata! 🪅
             </h1>
             <p className="text-sm text-white/65">
-              Tu celular se convertirá en el palo usando el giroscopio.
+              Tu celular se convertirá en el palo de piñata usando el giroscopio.
             </p>
           </div>
 
@@ -456,7 +456,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                Color de tu palo
+                Color de tu palo de piñata
               </label>
               <div className="flex items-center justify-between gap-2 pt-1">
                 {STICK_COLORS.map((c) => (
@@ -512,7 +512,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               disabled={joining}
               className="w-full py-4 rounded-2xl font-black text-lg bg-gradient-to-r from-[#F24E1E] via-[#A259FF] to-[#1ABCFE] shadow-lg shadow-purple-500/30 active:scale-[0.98] transition disabled:opacity-50"
             >
-              {joining ? 'Conectando...' : '¡Tomar el Palo y Activar Giroscopio!'}
+              {joining ? 'Conectando...' : '¡Tomar el Palo de Piñata y Activar Giroscopio!'}
             </button>
           </form>
 
@@ -652,7 +652,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               <h2 className="text-3xl font-black tracking-tight">¡DALE, DALE, DALE!</h2>
               <p className="text-xs text-white/75">
                 {sensorStatus === 'active'
-                  ? 'Agita el celular con fuerza como un palo hacia la pantalla'
+                  ? 'Agita el celular con fuerza como un palo de piñata hacia la pantalla'
                   : 'Desliza rápido o toca el botón de abajo para golpear'}
               </p>
             </div>
@@ -758,7 +758,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
               </p>
               <h2 className="text-3xl font-black">Prepárate 🎵</h2>
               <p className="text-sm text-white/80 leading-relaxed">
-                Ponte en posición: tu palo se activará automáticamente cuando inicien tu turno y
+                Ponte en posición: tu palo de piñata se activará automáticamente cuando inicien tu turno y
                 comience la canción en la pantalla principal.
               </p>
             </div>

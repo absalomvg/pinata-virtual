@@ -9,11 +9,27 @@ import type {
   EvasionDifficulty,
   HitOutcome,
   PinataPresetId,
+  StrikeZoneMode,
 } from '../../../shared/types';
 import { CelebrationFX } from './CelebrationFX';
 import { PatioEnvironment } from './PatioEnvironment';
 import { createPinataModel, type BuiltPinata } from './PinataFactory';
-import { PhysicsRig, type SwingCheckResult } from './PhysicsRig';
+import { PhysicsRig, type StrikeZoneCircle, type SwingCheckResult } from './PhysicsRig';
+
+interface TargetRingVisual {
+  group: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+  fillMat: THREE.MeshBasicMaterial;
+  dotMat: THREE.MeshBasicMaterial;
+  initialized: boolean;
+  curX: number;
+  curY: number;
+  curScale: number;
+}
+
+const TARGET_RING_Z = -0.85;
+const TARGET_RING_CAMERA_Y = 0.52;
+const TARGET_RING_DEPTH_SCALE = (7.65 - TARGET_RING_Z) / 7.65;
 
 export interface SceneCallbacks {
   onStrikeZoneChange?: (inZone: boolean, isDodging: boolean) => void;
@@ -39,8 +55,8 @@ export class PinataScene {
   private fx: CelebrationFX;
   private pinata: BuiltPinata | null = null;
   private ropeMesh: THREE.Mesh;
-  private targetRing: THREE.Mesh;
-  private targetRingMat: THREE.MeshBasicMaterial;
+  private strikeZonesGroup: THREE.Group;
+  private targetRings: TargetRingVisual[] = [];
 
   // Visual stick swoosh trail
   private swooshMesh: THREE.Mesh;
@@ -106,16 +122,55 @@ export class PinataScene {
     this.ropeMesh.castShadow = true;
     this.scene.add(this.ropeMesh);
 
-    // Subtle strike-zone indicator ring behind the piñata
-    this.targetRingMat = new THREE.MeshBasicMaterial({
-      color: '#0ACF83',
-      transparent: true,
-      opacity: 0.14,
-      side: THREE.DoubleSide,
-    });
-    this.targetRing = new THREE.Mesh(new THREE.RingGeometry(1.52, 1.62, 48), this.targetRingMat);
-    this.targetRing.position.set(0, 0.65, -1.4);
-    this.scene.add(this.targetRing);
+    // Strike-zone indicator ring pool (1 big, 1 small, or 3 dynamic small rings)
+    this.strikeZonesGroup = new THREE.Group();
+    const ringUnitGeom = new THREE.RingGeometry(0.91, 1.0, 48);
+    const fillUnitGeom = new THREE.CircleGeometry(0.91, 48);
+    const dotUnitGeom = new THREE.CircleGeometry(0.075, 20);
+
+    for (let i = 0; i < 3; i++) {
+      const group = new THREE.Group();
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#0ACF83',
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: '#0ACF83',
+        transparent: true,
+        opacity: 0.04,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const dotMat = new THREE.MeshBasicMaterial({
+        color: '#6EE7B7',
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+
+      group.add(new THREE.Mesh(ringUnitGeom, ringMat));
+      group.add(new THREE.Mesh(fillUnitGeom, fillMat));
+      group.add(new THREE.Mesh(dotUnitGeom, dotMat));
+      group.position.set(0, 0.78, TARGET_RING_Z);
+      group.visible = false;
+
+      this.strikeZonesGroup.add(group);
+      this.targetRings.push({
+        group,
+        ringMat,
+        fillMat,
+        dotMat,
+        initialized: false,
+        curX: 0,
+        curY: 0.78,
+        curScale: 1,
+      });
+    }
+    this.scene.add(this.strikeZonesGroup);
 
     // Swing swoosh arc visual
     const swooshGeom = new THREE.RingGeometry(1.3, 1.68, 24, 1, -0.7, 1.4);
@@ -186,7 +241,7 @@ export class PinataScene {
     this.pinata = createPinataModel(presetId, customData);
     this.scene.add(this.pinata.root);
     this.ropeMesh.visible = true;
-    this.targetRing.visible = true;
+    this.strikeZonesGroup.visible = true;
     this.lastDamageStage = 0;
     this.physics.reset();
   }
@@ -195,12 +250,20 @@ export class PinataScene {
     this.physics.setDifficulty(difficulty);
   }
 
+  setStrikeZoneMode(mode: StrikeZoneMode): void {
+    this.physics.setStrikeZoneMode(mode);
+  }
+
+  shuffleStrikeZones(): void {
+    this.physics.shuffleStrikeZones();
+  }
+
   setDamageStage(stage: 0 | 1 | 2 | 3 | 4): void {
     this.lastDamageStage = stage;
     this.pinata?.setDamageStage(stage);
     if (stage === 4) {
       this.ropeMesh.visible = false;
-      this.targetRing.visible = false;
+      this.strikeZonesGroup.visible = false;
     }
   }
 
@@ -247,7 +310,7 @@ export class PinataScene {
         this.fx.spawnRealDetachedPieces(finalPieces, dirX, 1.0);
       }
       this.ropeMesh.visible = false;
-      this.targetRing.visible = false;
+      this.strikeZonesGroup.visible = false;
       this.fx.spawnBreakExplosion(worldPos, this.pinata.palette);
     } else {
       const stageJustIncreased = damageStage > this.lastDamageStage;
@@ -316,8 +379,13 @@ export class PinataScene {
         pos.needsUpdate = true;
       }
 
-      this.targetRingMat.color.set(pose.inStrikeZone ? '#0ACF83' : '#F24E1E');
-      this.targetRingMat.opacity = pose.inStrikeZone ? 0.14 : 0.06;
+      this.updateStrikeZoneVisuals(
+        pose.strikeZones,
+        pose.activeZoneIndex,
+        pose.inStrikeZone,
+        dt,
+        elapsed,
+      );
 
       if (pose.inStrikeZone !== this.lastInZone || pose.isDodging !== this.lastDodging) {
         this.lastInZone = pose.inStrikeZone;
@@ -354,6 +422,66 @@ export class PinataScene {
       this.renderer.render(this.scene, this.camera);
     }
   };
+
+  private updateStrikeZoneVisuals(
+    zones: StrikeZoneCircle[],
+    activeZoneIndex: number,
+    inStrikeZone: boolean,
+    dt: number,
+    elapsed: number,
+  ): void {
+    const smooth = Math.min(1, dt * 8.5);
+    const multi = zones.length > 1;
+
+    for (let i = 0; i < this.targetRings.length; i++) {
+      const visual = this.targetRings[i];
+      const zone = zones[i];
+      if (!zone) {
+        visual.group.visible = false;
+        visual.initialized = false;
+        continue;
+      }
+
+      visual.group.visible = true;
+      const targetX = zone.x * TARGET_RING_DEPTH_SCALE;
+      const targetY =
+        TARGET_RING_CAMERA_Y + (zone.y - TARGET_RING_CAMERA_Y) * TARGET_RING_DEPTH_SCALE;
+      const targetScale = zone.radius * TARGET_RING_DEPTH_SCALE;
+
+      if (!visual.initialized) {
+        visual.curX = targetX;
+        visual.curY = targetY;
+        visual.curScale = targetScale;
+        visual.initialized = true;
+      } else {
+        visual.curX += (targetX - visual.curX) * smooth;
+        visual.curY += (targetY - visual.curY) * smooth;
+        visual.curScale += (targetScale - visual.curScale) * smooth;
+      }
+
+      const isLit = multi ? activeZoneIndex === i : inStrikeZone;
+      const pulse = isLit ? 1 + Math.sin(elapsed * 11) * 0.028 : 1;
+
+      visual.group.position.set(visual.curX, visual.curY, TARGET_RING_Z);
+      visual.group.scale.setScalar(visual.curScale * pulse);
+
+      if (isLit) {
+        visual.ringMat.color.set('#0ACF83');
+        visual.ringMat.opacity = multi ? 0.72 : 0.34;
+        visual.fillMat.color.set('#0ACF83');
+        visual.fillMat.opacity = multi ? 0.14 : 0.06;
+        visual.dotMat.color.set('#6EE7B7');
+        visual.dotMat.opacity = multi ? 0.6 : 0.25;
+      } else {
+        visual.ringMat.color.set('#F24E1E');
+        visual.ringMat.opacity = multi ? 0.28 : 0.14;
+        visual.fillMat.color.set('#F24E1E');
+        visual.fillMat.opacity = multi ? 0.04 : 0.02;
+        visual.dotMat.color.set('#FDBA74');
+        visual.dotMat.opacity = multi ? 0.24 : 0.1;
+      }
+    }
+  }
 
   dispose(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
