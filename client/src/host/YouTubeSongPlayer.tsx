@@ -126,7 +126,12 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
     activeRef.current = active;
     const mutedRef = useRef(muted);
     mutedRef.current = muted;
-    const currentVideoIdRef = useRef(videoId);
+    const readyRef = useRef(false);
+    // True only between an explicit playFromStart() call and stop()/ENDED/active->false
+    const intendedPlayingRef = useRef(false);
+    const wasActiveRef = useRef(active);
+    const loadedVideoIdRef = useRef(videoId);
+    const lastKnownDurationRef = useRef<number | null>(null);
 
     // Mount YT.Player once
     useEffect(() => {
@@ -140,7 +145,7 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
         mountRef.current.appendChild(targetEl);
 
         playerRef.current = new window.YT.Player(targetEl, {
-          videoId: currentVideoIdRef.current,
+          videoId: loadedVideoIdRef.current,
           width: 224,
           height: 126,
           playerVars: {
@@ -156,26 +161,57 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
           events: {
             onReady: (ev) => {
               if (cancelled) return;
+              readyRef.current = true;
               setReady(true);
               setErrorMsg(null);
               ev.target.setVolume(90);
-              if (mutedRef.current) ev.target.mute();
               const dur = ev.target.getDuration();
-              if (dur > 3) callbacksRef.current.onDurationKnown?.(dur);
+              if (dur > 3) {
+                lastKnownDurationRef.current = dur;
+                callbacksRef.current.onDurationKnown?.(dur);
+              }
+              if (intendedPlayingRef.current) {
+                if (mutedRef.current) ev.target.mute();
+                else ev.target.unMute();
+                ev.target.seekTo(0, true);
+                ev.target.playVideo();
+              } else {
+                // Stay strictly silent & unstarted until playFromStart() is called
+                ev.target.mute();
+              }
             },
             onStateChange: (ev) => {
               if (cancelled) return;
+              if (ev.data === 1 || ev.data === 3) {
+                // Guard: never allow YouTube to play or buffer when no turn has been started
+                if (!activeRef.current && !intendedPlayingRef.current) {
+                  try {
+                    ev.target.mute();
+                    ev.target.pauseVideo();
+                  } catch {
+                    // ignore
+                  }
+                  setIsPlaying(false);
+                  return;
+                }
+              }
               if (ev.data === 1) {
                 // PLAYING
+                if (mutedRef.current) ev.target.mute();
+                else ev.target.unMute();
                 setIsPlaying(true);
                 setErrorMsg(null);
                 const dur = ev.target.getDuration();
-                if (dur > 3) callbacksRef.current.onDurationKnown?.(dur);
+                if (dur > 3) {
+                  lastKnownDurationRef.current = dur;
+                  callbacksRef.current.onDurationKnown?.(dur);
+                }
               } else if (ev.data === 2 || ev.data === 5) {
                 // PAUSED / CUED
                 setIsPlaying(false);
               } else if (ev.data === 0) {
                 // ENDED
+                intendedPlayingRef.current = false;
                 setIsPlaying(false);
                 if (activeRef.current) {
                   callbacksRef.current.onSongEnded?.();
@@ -184,6 +220,7 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
             },
             onError: () => {
               if (cancelled) return;
+              intendedPlayingRef.current = false;
               setIsPlaying(false);
               setErrorMsg('No se pudo cargar el video de YouTube.');
             },
@@ -193,6 +230,8 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
 
       return () => {
         cancelled = true;
+        readyRef.current = false;
+        intendedPlayingRef.current = false;
         try {
           playerRef.current?.destroy();
         } catch {
@@ -202,41 +241,52 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
       };
     }, []);
 
-    // Cue new video when videoId changes
+    // Cue new video when videoId changes (never auto-plays)
     useEffect(() => {
-      if (videoId === currentVideoIdRef.current) return;
-      currentVideoIdRef.current = videoId;
-      if (ready && playerRef.current) {
-        try {
-          playerRef.current.cueVideoById(videoId);
-          setErrorMsg(null);
-        } catch {
-          // ignore
+      if (!ready || !playerRef.current) return;
+      if (videoId === loadedVideoIdRef.current) return;
+      loadedVideoIdRef.current = videoId;
+      lastKnownDurationRef.current = null;
+      try {
+        playerRef.current.cueVideoById(videoId);
+        if (!activeRef.current && !intendedPlayingRef.current) {
+          playerRef.current.mute();
         }
+        setErrorMsg(null);
+      } catch {
+        // ignore
       }
     }, [videoId, ready]);
 
-    // Sync mute
+    // Sync mute (keep muted whenever inactive so stray audio can never leak)
     useEffect(() => {
       if (!ready || !playerRef.current) return;
       try {
-        if (muted) playerRef.current.mute();
+        const shouldMute = muted || (!active && !intendedPlayingRef.current);
+        if (shouldMute) playerRef.current.mute();
         else playerRef.current.unMute();
       } catch {
         // ignore
       }
-    }, [muted, ready]);
+    }, [muted, active, ready]);
 
-    // Stop playback automatically whenever active becomes false (e.g. piñata broke or host stopped)
+    // Stop playback ONLY when active transitions from true -> false (never on initial mount,
+    // and never call seekTo(0, true) when stopping because YouTube IFrame API auto-plays on seekTo!)
     useEffect(() => {
-      if (!active && ready && playerRef.current) {
-        try {
-          playerRef.current.pauseVideo();
-          playerRef.current.seekTo(0, true);
-        } catch {
-          // ignore
-        }
+      const wasActive = wasActiveRef.current;
+      wasActiveRef.current = active;
+
+      if (wasActive && !active) {
+        intendedPlayingRef.current = false;
         setIsPlaying(false);
+        if (ready && playerRef.current) {
+          try {
+            playerRef.current.pauseVideo();
+            playerRef.current.mute();
+          } catch {
+            // ignore
+          }
+        }
       }
     }, [active, ready]);
 
@@ -263,33 +313,45 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
       ref,
       () => ({
         playFromStart: () => {
+          intendedPlayingRef.current = true;
           const p = playerRef.current;
-          if (!p) return null;
+          if (!p || !readyRef.current) return lastKnownDurationRef.current;
           try {
-            if (!mutedRef.current) p.unMute();
+            if (mutedRef.current) p.mute();
+            else p.unMute();
             p.setVolume(90);
             p.seekTo(0, true);
             p.playVideo();
             const dur = p.getDuration();
-            return dur > 3 ? dur : null;
+            if (dur > 3) {
+              lastKnownDurationRef.current = dur;
+              return dur;
+            }
+            return lastKnownDurationRef.current;
           } catch {
-            return null;
+            return lastKnownDurationRef.current;
           }
         },
         stop: () => {
+          intendedPlayingRef.current = false;
+          setIsPlaying(false);
           const p = playerRef.current;
-          if (!p) return;
+          if (!p || !readyRef.current) return;
           try {
+            // Never call seekTo(0, true) on stop — YouTube's seekTo starts playback!
             p.pauseVideo();
-            p.seekTo(0, true);
+            p.mute();
           } catch {
             // ignore
           }
-          setIsPlaying(false);
         },
         getDuration: () => {
           const dur = playerRef.current?.getDuration() ?? 0;
-          return dur > 3 ? dur : null;
+          if (dur > 3) {
+            lastKnownDurationRef.current = dur;
+            return dur;
+          }
+          return lastKnownDurationRef.current;
         },
       }),
       [],

@@ -68,6 +68,7 @@ export const HostView: React.FC = () => {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [turnStarting, setTurnStarting] = useState(false);
   const [highQuality, setHighQuality] = useState(true);
   const [inStrikeZone, setInStrikeZone] = useState(true);
   const [isDodging, setIsDodging] = useState(false);
@@ -180,6 +181,7 @@ export const HostView: React.FC = () => {
     socket.on('connect', createOrRejoin);
 
     const onRoomState = (next: RoomState) => {
+      setTurnStarting(false);
       setRoomState(next);
       if (next.phase !== 'broken') {
         setShowVictoryModal(false);
@@ -188,6 +190,7 @@ export const HostView: React.FC = () => {
     };
 
     const onPlayTurnSong = () => {
+      setTurnStarting(true);
       audioRef.current?.unlock();
       setAudioUnlocked(true);
       audioRef.current?.stopBackgroundMusic();
@@ -232,6 +235,7 @@ export const HostView: React.FC = () => {
       pushCallout(result);
 
       if (result.outcome === 'break') {
+        setTurnStarting(false);
         ytPlayerRef.current?.stop();
         setSongProgress(null);
         window.setTimeout(() => setShowVictoryModal(true), 1700);
@@ -239,6 +243,7 @@ export const HostView: React.FC = () => {
     };
 
     const onRestarted = (next: RoomState) => {
+      setTurnStarting(false);
       setShowVictoryModal(false);
       audioRef.current?.stopCelebrationMusic();
       lastLoadedPresetKeyRef.current = '';
@@ -314,6 +319,7 @@ export const HostView: React.FC = () => {
 
   const handleRestart = () => {
     if (!roomState) return;
+    setTurnStarting(false);
     audioRef.current?.unlock();
     audioRef.current?.stopCelebrationMusic();
     ytPlayerRef.current?.stop();
@@ -321,6 +327,13 @@ export const HostView: React.FC = () => {
     setShowVictoryModal(false);
     getSocket().emit('game:restart', { roomCode: roomState.code });
   };
+
+  // Safety timeout so turnStarting never gets stuck if socket state doesn't arrive
+  useEffect(() => {
+    if (!turnStarting) return;
+    const id = window.setTimeout(() => setTurnStarting(false), 3000);
+    return () => window.clearTimeout(id);
+  }, [turnStarting]);
 
   // Manage festive ambient background music:
   // Plays softly whenever there is NO active YouTube turn song (and piñata isn't broken),
@@ -332,9 +345,10 @@ export const HostView: React.FC = () => {
       return;
     }
     const isYoutubeTurnPlaying =
-      Boolean(roomState?.turnActive) &&
-      roomState?.turnEndsAt !== null &&
-      roomState?.phase === 'playing';
+      turnStarting ||
+      (Boolean(roomState?.turnActive) &&
+        roomState?.turnEndsAt !== null &&
+        roomState?.phase === 'playing');
     const isBroken = roomState?.phase === 'broken';
 
     if (isYoutubeTurnPlaying || isBroken) {
@@ -346,7 +360,7 @@ export const HostView: React.FC = () => {
     return () => {
       // keep playing across minor state updates; cleaned up on unmount below
     };
-  }, [audioUnlocked, muted, roomState?.turnActive, roomState?.turnEndsAt, roomState?.phase]);
+  }, [audioUnlocked, muted, turnStarting, roomState?.turnActive, roomState?.turnEndsAt, roomState?.phase]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -358,6 +372,7 @@ export const HostView: React.FC = () => {
 
   const handleStartTurn = () => {
     if (!roomState) return;
+    setTurnStarting(true);
     audioRef.current?.unlock();
     setAudioUnlocked(true);
     audioRef.current?.stopBackgroundMusic();
@@ -371,6 +386,7 @@ export const HostView: React.FC = () => {
 
   const handleEndTurn = () => {
     if (!roomState) return;
+    setTurnStarting(false);
     ytPlayerRef.current?.stop();
     setSongProgress(null);
     getSocket().emit('turn:end', { roomCode: roomState.code, advance: true });
@@ -378,6 +394,7 @@ export const HostView: React.FC = () => {
 
   const handleSelectPlayer = (playerId: string) => {
     if (!roomState) return;
+    setTurnStarting(false);
     ytPlayerRef.current?.stop();
     setSongProgress(null);
     getSocket().emit('turn:select_player', { roomCode: roomState.code, playerId });
@@ -386,6 +403,7 @@ export const HostView: React.FC = () => {
   const handleRemovePlayer = (playerId: string) => {
     if (!roomState) return;
     if (roomState.activePlayerId === playerId && roomState.turnActive) {
+      setTurnStarting(false);
       ytPlayerRef.current?.stop();
       setSongProgress(null);
     }
