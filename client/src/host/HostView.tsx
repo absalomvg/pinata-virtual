@@ -7,6 +7,7 @@ import {
   Palette,
   QrCode,
   RotateCcw,
+  Target,
   Users,
   Volume2,
   VolumeX,
@@ -23,6 +24,7 @@ import { HostAudio } from '../engine/HostAudio';
 import { PinataScene } from '../engine/PinataScene';
 import { getSocket } from '../lib/socket';
 import { PinataGallery } from './PinataGallery';
+import { StrikeZonePanel } from './StrikeZonePanel';
 import { TurnOverlay } from './TurnOverlay';
 import { VictoryModal } from './VictoryModal';
 import { YouTubeSongPlayer, type YouTubeSongPlayerHandle } from './YouTubeSongPlayer';
@@ -65,6 +67,8 @@ export const HostView: React.FC = () => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrExpanded, setQrExpanded] = useState(false);
   const [qrHidden, setQrHidden] = useState(false);
+  const [strikePanelHidden, setStrikePanelHidden] = useState(false);
+  const [strikePanelMinimized, setStrikePanelMinimized] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
@@ -77,6 +81,7 @@ export const HostView: React.FC = () => {
 
   const lastLoadedPresetKeyRef = useRef<string>('');
   const lastTurnStartedAtRef = useRef<number | null>(null);
+  const manualShuffleBeforeTurnRef = useRef(false);
   const roomStateRef = useRef<RoomState | null>(null);
   roomStateRef.current = roomState;
 
@@ -125,11 +130,16 @@ export const HostView: React.FC = () => {
   }, [roomState]);
 
   // Reposition the 3 dynamic strike zone circles on each new turn
+  // (unless the host just manually positioned them right before starting this turn)
   useEffect(() => {
     const startedAt = roomState?.turnStartedAt ?? null;
     if (startedAt !== null && startedAt !== lastTurnStartedAtRef.current) {
       lastTurnStartedAtRef.current = startedAt;
-      sceneRef.current?.shuffleStrikeZones();
+      if (manualShuffleBeforeTurnRef.current) {
+        manualShuffleBeforeTurnRef.current = false;
+      } else {
+        sceneRef.current?.shuffleStrikeZones();
+      }
     }
   }, [roomState?.turnStartedAt]);
 
@@ -321,6 +331,9 @@ export const HostView: React.FC = () => {
 
   const handleUpdateConfig = (patch: Partial<PinataConfig>) => {
     if (!roomState) return;
+    if (patch.strikeZoneMode !== undefined) {
+      manualShuffleBeforeTurnRef.current = false;
+    }
     audioRef.current?.unlock();
     getSocket().emit('pinata:update_config', {
       roomCode: roomState.code,
@@ -328,8 +341,15 @@ export const HostView: React.FC = () => {
     });
   };
 
+  const handleShuffleStrikeZones = () => {
+    if (!roomState || roomState.turnActive) return;
+    sceneRef.current?.shuffleStrikeZones();
+    manualShuffleBeforeTurnRef.current = true;
+  };
+
   const handleRestart = () => {
     if (!roomState) return;
+    manualShuffleBeforeTurnRef.current = false;
     setTurnStarting(false);
     audioRef.current?.unlock();
     audioRef.current?.stopCelebrationMusic();
@@ -564,6 +584,19 @@ export const HostView: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setStrikePanelHidden((v) => !v)}
+            className={`p-2.5 rounded-2xl border backdrop-blur-md transition ${
+              !strikePanelHidden
+                ? 'bg-white/15 border-emerald-400/35 text-emerald-300'
+                : 'bg-[#150c28]/80 border-white/12 text-white/70'
+            }`}
+            title="Mostrar/ocultar control de puntos de golpe"
+          >
+            <Target className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setQrHidden((v) => !v)}
             className={`p-2.5 rounded-2xl border backdrop-blur-md transition ${
               !qrHidden
@@ -644,6 +677,19 @@ export const HostView: React.FC = () => {
           onSelectPlayer={handleSelectPlayer}
           onRemovePlayer={handleRemovePlayer}
           onToggleContinuous={(continuous) => handleUpdateConfig({ continuousMode: continuous })}
+        />
+      )}
+
+      {/* Floating Strike Zone Control Panel (top-right) */}
+      {roomState && roomState.phase !== 'broken' && !strikePanelHidden && (
+        <StrikeZonePanel
+          mode={roomState.config.strikeZoneMode ?? 'classic'}
+          turnActive={roomState.turnActive}
+          minimized={strikePanelMinimized}
+          onChangeMode={(strikeZoneMode) => handleUpdateConfig({ strikeZoneMode })}
+          onShufflePositions={handleShuffleStrikeZones}
+          onToggleMinimized={() => setStrikePanelMinimized((v) => !v)}
+          onHide={() => setStrikePanelHidden(true)}
         />
       )}
 
