@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Link2,
   Maximize2,
   Minimize2,
   Palette,
   QrCode,
   RotateCcw,
-  Sparkles,
   Users,
   Volume2,
   VolumeX,
@@ -638,16 +638,16 @@ export const HostView: React.FC = () => {
 
       {/* Compact QR Card (bottom-right) */}
       {roomState && !qrHidden && !qrExpanded && (
-        <aside className="fixed bottom-5 right-5 z-20 w-52 rounded-3xl bg-[#160d29]/88 backdrop-blur-xl border border-white/15 p-3.5 shadow-2xl space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1">
-              <Sparkles className="w-3 h-3" />
-              Conecta tu palo
+        <aside className="fixed bottom-5 right-5 z-20 w-56 rounded-3xl bg-[#160d29]/88 backdrop-blur-xl border border-white/15 p-3.5 shadow-2xl space-y-2.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider leading-tight text-amber-300 flex items-center gap-1.5">
+              <Link2 className="w-3.5 h-3.5 shrink-0" />
+              Vincula tu palo de piñata
             </span>
             <button
               type="button"
               onClick={() => setQrExpanded(true)}
-              className="p-1 rounded-lg hover:bg-white/15 text-white/70"
+              className="p-1 rounded-lg hover:bg-white/15 text-white/70 shrink-0"
               title="Agrandar QR"
             >
               <Maximize2 className="w-3.5 h-3.5" />

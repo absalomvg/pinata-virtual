@@ -38,8 +38,8 @@ interface MobileViewProps {
 
 const SOUND_OPTIONS: Array<{ id: FeedbackSound; label: string; emoji: string }> = [
   { id: 'boxing_bell', label: 'Campana de box', emoji: '🔔' },
-  { id: 'wood_whack', label: 'Palo clásico', emoji: '🪵' },
-  { id: 'cartoon_bonk', label: 'Bonk festivo', emoji: '🥁' },
+  { id: 'party_horn', label: 'Corneta fiesta', emoji: '🎺' },
+  { id: 'cowbell', label: 'Cencerro', emoji: '🥁' },
 ];
 
 export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
@@ -600,9 +600,9 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
             onClick={() => {
               const next: FeedbackSound =
                 feedbackSound === 'boxing_bell'
-                  ? 'wood_whack'
-                  : feedbackSound === 'wood_whack'
-                    ? 'cartoon_bonk'
+                  ? 'party_horn'
+                  : feedbackSound === 'party_horn'
+                    ? 'cowbell'
                     : 'boxing_bell';
               setFeedbackSound(next);
               feedbackRef.current?.unlock();
@@ -613,9 +613,9 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
             <Bell className="w-3.5 h-3.5 text-amber-300" />
             {feedbackSound === 'boxing_bell'
               ? 'Campana'
-              : feedbackSound === 'wood_whack'
-                ? 'Palo'
-                : 'Bonk'}
+              : feedbackSound === 'party_horn'
+                ? 'Corneta'
+                : 'Cencerro'}
           </button>
           <button
             type="button"

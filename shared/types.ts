@@ -8,7 +8,7 @@ export type DurabilityPreset = 'quick' | 'classic' | 'epic';
 
 export type TurnMode = 'queue' | 'pass_phone';
 
-export type FeedbackSound = 'boxing_bell' | 'wood_whack' | 'cartoon_bonk';
+export type FeedbackSound = 'boxing_bell' | 'party_horn' | 'cowbell';
 
 export type GamePhase = 'lobby' | 'playing' | 'broken';
 

@@ -409,8 +409,8 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
               {(
                 [
                   { id: 'boxing_bell', label: '🔔 Campana' },
-                  { id: 'wood_whack', label: '🪵 Palo' },
-                  { id: 'cartoon_bonk', label: '🥁 Bonk' },
+                  { id: 'party_horn', label: '🎺 Corneta' },
+                  { id: 'cowbell', label: '🥁 Cencerro' },
                 ] as Array<{ id: FeedbackSound; label: string }>
               ).map((opt) => (
                 <button
