@@ -157,8 +157,8 @@ export class PhysicsRig {
     let best = this.buildStrikeZones('triple');
     let bestMovement = this.measureLayoutMovement(prev, best);
 
-    // Pick a layout that visibly shifts compared to the previous turn
-    for (let attempt = 0; attempt < 6 && bestMovement < 0.35; attempt++) {
+    // Pick a triangle layout that visibly shifts angle/separation compared to the previous turn
+    for (let attempt = 0; attempt < 8 && bestMovement < 0.45; attempt++) {
       const candidate = this.buildStrikeZones('triple');
       const move = this.measureLayoutMovement(prev, candidate);
       if (move > bestMovement) {
@@ -172,10 +172,15 @@ export class PhysicsRig {
   private measureLayoutMovement(a: StrikeZoneCircle[], b: StrikeZoneCircle[]): number {
     if (a.length !== b.length || a.length === 0) return 1;
     let total = 0;
-    for (let i = 0; i < a.length; i++) {
-      total += Math.hypot(a[i].x - b[i].x, a[i].y - b[i].y);
+    for (const zb of b) {
+      let minDist = Infinity;
+      for (const za of a) {
+        const d = Math.hypot(za.x - zb.x, za.y - zb.y);
+        if (d < minDist) minDist = d;
+      }
+      total += minDist;
     }
-    return total / a.length;
+    return total / b.length;
   }
 
   private buildStrikeZones(mode: StrikeZoneMode): StrikeZoneCircle[] {
@@ -186,40 +191,73 @@ export class PhysicsRig {
       return [{ x: 0, y: 0.82, radius: 0.78 }];
     }
 
-    // 'triple': 3 small circles distributed across left / center / right bands
-    // inside the piñata's reachable central sweep (y in [0.72, 1.32])
-    const radius = 0.56;
-    const spread = this.difficulty === 'easy' ? 0.72 : 1.0;
+    // 'triple': 3 small circles arranged in a rotatable triangle with variable separation
+    // inside the central reachable strike area
+    const radius = 0.48;
+    const spread = this.difficulty === 'easy' ? 0.78 : 1.0;
+    const maxAbsX = 1.62 * spread;
+    const minY = 0.38;
+    const maxY = 1.62;
+    const minCenterDist = radius * 2 + 0.1;
+    const minTriangleArea = 0.32;
     const randRange = (min: number, max: number) => min + this.rng() * (max - min);
+    const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-    const bands: Array<[number, number, number, number]> = [
-      [-1.48 * spread, -0.88 * spread, 0.76, 1.3],
-      [-0.32 * spread, 0.32 * spread, 0.72, 1.18],
-      [0.88 * spread, 1.48 * spread, 0.76, 1.3],
-    ];
-
-    const minCenterDist = radius * 2 + 0.08;
-    const chosen: StrikeZoneCircle[] = [];
-
-    for (const [xMin, xMax, yMin, yMax] of bands) {
-      let picked: StrikeZoneCircle = {
-        x: Number(((xMin + xMax) * 0.5).toFixed(2)),
-        y: Number(((yMin + yMax) * 0.5).toFixed(2)),
-        radius,
-      };
-      for (let attempt = 0; attempt < 18; attempt++) {
-        const cx = randRange(xMin, xMax);
-        const cy = randRange(yMin, yMax);
-        const overlaps = chosen.some((c) => Math.hypot(c.x - cx, c.y - cy) < minCenterDist);
-        if (!overlaps) {
-          picked = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), radius };
-          break;
+    const isValidTriangle = (pts: StrikeZoneCircle[]): boolean => {
+      for (let i = 0; i < 3; i++) {
+        for (let j = i + 1; j < 3; j++) {
+          if (Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) < minCenterDist) {
+            return false;
+          }
         }
       }
-      chosen.push(picked);
+      // Cross product magnitude / 2 = triangle area (ensures unmistakable triangular shape)
+      const area =
+        0.5 *
+        Math.abs(
+          (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) -
+            (pts[2].x - pts[0].x) * (pts[1].y - pts[0].y),
+        );
+      return area >= minTriangleArea;
+    };
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const baseAngle = this.rng() * Math.PI * 2;
+      // Variable separation factor between tight and wide triangles
+      const sepScale = randRange(0.76, 1.08);
+      const rx = 1.24 * spread * sepScale;
+      const ry = 0.62 * Math.min(1.04, sepScale);
+      const centerX = randRange(-0.22, 0.22) * spread;
+      const centerY = randRange(0.94, 1.06);
+
+      const candidate: StrikeZoneCircle[] = [];
+      for (let i = 0; i < 3; i++) {
+        const theta = baseAngle + (i * Math.PI * 2) / 3 + randRange(-0.28, 0.28);
+        const radialVar = randRange(0.84, 1.14);
+        const cx = clamp(centerX + Math.cos(theta) * rx * radialVar, -maxAbsX, maxAbsX);
+        const cy = clamp(centerY + Math.sin(theta) * ry * radialVar, minY, maxY);
+        candidate.push({
+          x: Number(cx.toFixed(2)),
+          y: Number(cy.toFixed(2)),
+          radius,
+        });
+      }
+
+      if (isValidTriangle(candidate)) {
+        return candidate;
+      }
     }
 
-    return chosen;
+    // Deterministic fallback: clean rotated triangle guaranteed non-overlapping
+    const fallbackAngle = this.rng() * Math.PI * 2;
+    return [0, 1, 2].map((i) => {
+      const theta = fallbackAngle + (i * Math.PI * 2) / 3;
+      return {
+        x: Number(clamp(Math.cos(theta) * 1.12 * spread, -maxAbsX, maxAbsX).toFixed(2)),
+        y: Number(clamp(1.0 + Math.sin(theta) * 0.62, minY, maxY).toFixed(2)),
+        radius,
+      };
+    });
   }
 
   reset(): void {

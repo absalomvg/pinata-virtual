@@ -42,35 +42,62 @@ describe('PhysicsRig', () => {
     expect(smallZone.radius).toBeLessThan(classicZone.radius * 0.7);
   });
 
-  it('generates 3 non-overlapping reachable strike circles in triple mode and repositions them per turn', () => {
-    let seed = 0.17;
+  it('generates 3 non-overlapping triangular strike circles in triple mode with varying angles and separation', () => {
+    let seed = 17;
     const rng = () => {
       seed = (seed * 9301 + 49297) % 233280;
       return seed / 233280;
     };
 
     const rig = new PhysicsRig({ difficulty: 'hard', strikeZoneMode: 'triple', rng });
-    const initial = rig.getStrikeZones();
+    const perimeters: number[] = [];
+    let prev = rig.getStrikeZones();
 
-    expect(initial).toHaveLength(3);
-    for (let i = 0; i < initial.length; i++) {
-      // Within central reachable piñata sweep
-      expect(Math.abs(initial[i].x)).toBeLessThanOrEqual(1.6);
-      expect(initial[i].y).toBeGreaterThanOrEqual(0.7);
-      expect(initial[i].y).toBeLessThanOrEqual(1.35);
-      // Non-overlapping pairwise
-      for (let j = i + 1; j < initial.length; j++) {
-        const dist = Math.hypot(initial[i].x - initial[j].x, initial[i].y - initial[j].y);
-        expect(dist).toBeGreaterThanOrEqual(initial[i].radius + initial[j].radius);
+    for (let turn = 0; turn < 12; turn++) {
+      const zones = rig.getStrikeZones();
+      expect(zones).toHaveLength(3);
+
+      let perimeter = 0;
+      for (let i = 0; i < 3; i++) {
+        // Within central reachable piñata zone
+        expect(Math.abs(zones[i].x)).toBeLessThanOrEqual(1.65);
+        expect(zones[i].y).toBeGreaterThanOrEqual(0.36);
+        expect(zones[i].y).toBeLessThanOrEqual(1.65);
+
+        for (let j = i + 1; j < 3; j++) {
+          const dist = Math.hypot(zones[i].x - zones[j].x, zones[i].y - zones[j].y);
+          expect(dist).toBeGreaterThanOrEqual(zones[i].radius + zones[j].radius);
+          perimeter += dist;
+        }
       }
+
+      // Non-collinear triangular shape
+      const area =
+        0.5 *
+        Math.abs(
+          (zones[1].x - zones[0].x) * (zones[2].y - zones[0].y) -
+            (zones[2].x - zones[0].x) * (zones[1].y - zones[0].y),
+        );
+      expect(area).toBeGreaterThanOrEqual(0.3);
+      perimeters.push(perimeter);
+
+      if (turn > 0) {
+        const nearestMove =
+          zones.reduce(
+            (sum, zb) =>
+              sum + Math.min(...prev.map((za) => Math.hypot(za.x - zb.x, za.y - zb.y))),
+            0,
+          ) / 3;
+        expect(nearestMove).toBeGreaterThan(0.2);
+      }
+
+      prev = zones;
+      rig.shuffleStrikeZones();
     }
 
-    rig.shuffleStrikeZones();
-    const next = rig.getStrikeZones();
-    expect(next).toHaveLength(3);
-
-    const avgMove =
-      initial.reduce((sum, z, i) => sum + Math.hypot(z.x - next[i].x, z.y - next[i].y), 0) / 3;
-    expect(avgMove).toBeGreaterThan(0.15);
+    // Variable separation across turns (not rigid identical spacing)
+    const minP = Math.min(...perimeters);
+    const maxP = Math.max(...perimeters);
+    expect(maxP - minP).toBeGreaterThan(0.5);
   });
 });
