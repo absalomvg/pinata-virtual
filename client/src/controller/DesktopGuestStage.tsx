@@ -4,6 +4,7 @@ import {
   Bell,
   Check,
   Copy,
+  HelpCircle,
   Lightbulb,
   LightbulbOff,
   LogOut,
@@ -20,12 +21,15 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  DEFAULT_YOUTUBE_VIDEO_ID,
   formatRoomCode,
   type FeedbackSound,
   type HitResultPayload,
   type PinataPoseSync,
   type RoomState,
 } from '../../../shared/types';
+import { HelpGuideModal } from '../components/HelpGuideModal';
+import { RoundIntroBanner } from '../components/RoundIntroBanner';
 import { HostAudio } from '../engine/HostAudio';
 import { PinataScene } from '../engine/PinataScene';
 import { getSocket } from '../lib/socket';
@@ -122,6 +126,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
   myLinkedDevicesRef.current = myLinkedDevices;
 
   const [qrOpen, setQrOpen] = useState(true);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
   const [musicEnabled, setMusicEnabled] = useState(true);
@@ -138,12 +143,19 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
     [roomState.players],
   );
   const currentPreset = PINATA_PRESETS[findPresetIndex(roomState.config.presetId)];
+  const isDefaultLocalTurnSong =
+    (roomState.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
   const songActive =
-    roomState.turnActive && roomState.turnEndsAt !== null && roomState.phase === 'playing';
+    roomState.phase === 'playing' &&
+    ((roomState.turnActive && roomState.turnEndsAt !== null) || roomState.turnSongOutro);
   const showStageBadge = roomState.turnActive || roomState.damageStage > 0;
   const stageBadge = DAMAGE_STAGE_BADGE[roomState.damageStage] ?? DAMAGE_STAGE_BADGE[0];
   const canPassTurn =
     isMyTurn && (roomState.config.turnMode === 'pass_phone' || connectedPlayers.length > 1);
+  const activePlayerInfo = useMemo(
+    () => roomState.players.find((p) => p.id === roomState.activePlayerId) ?? null,
+    [roomState.players, roomState.activePlayerId],
+  );
 
   // Mount mirrored 3D patio scene (pose driven by the host via pinata:pose_sync)
   useEffect(() => {
@@ -170,6 +182,8 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
     return () => {
       audio?.stopCelebrationMusic();
       audio?.stopBackgroundMusic();
+      audio?.stopRoundIntro();
+      audio?.stopLocalTurnSong();
       ytPlayerRef.current?.stop();
     };
   }, []);
@@ -177,6 +191,10 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
   useEffect(() => {
     audioRef.current?.setMuted(!soundEnabled);
   }, [soundEnabled]);
+
+  useEffect(() => {
+    audioRef.current?.setLocalTurnSongMuted(!musicEnabled || !soundEnabled);
+  }, [musicEnabled, soundEnabled]);
 
   // Sync piñata model, damage, strike zones and event mural from room state
   useEffect(() => {
@@ -228,12 +246,19 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
   // Play the turn song locally so guests not watching a shared Meet screen still hear it
   useEffect(() => {
     if (songActive && !wasSongActiveRef.current) {
-      ytPlayerRef.current?.playFromStart();
+      audioRef.current?.stopRoundIntro();
+      if (isDefaultLocalTurnSong) {
+        audioRef.current?.setLocalTurnSongMuted(!musicEnabled || !soundEnabled);
+        audioRef.current?.playLocalTurnSong();
+      } else {
+        ytPlayerRef.current?.playFromStart();
+      }
     } else if (!songActive && wasSongActiveRef.current) {
+      audioRef.current?.stopLocalTurnSong();
       ytPlayerRef.current?.stop();
     }
     wasSongActiveRef.current = songActive;
-  }, [songActive]);
+  }, [songActive, isDefaultLocalTurnSong, musicEnabled, soundEnabled]);
 
   // Auto-minimize the personal QR card the moment the phone links up
   useEffect(() => {
@@ -324,18 +349,29 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
     const onRestarted = () => {
       setShowVictory(false);
       audioRef.current?.stopCelebrationMusic();
+      audioRef.current?.stopRoundIntro();
+      audioRef.current?.stopLocalTurnSong();
       lastLoadedPresetKeyRef.current = '';
+    };
+
+    const onRoundIntroStarted = () => {
+      if (soundEnabled && musicEnabled) {
+        audioRef.current?.unlock();
+        audioRef.current?.playRoundIntro();
+      }
     };
 
     socket.on('pinata:pose_sync', onPoseSync);
     socket.on('pinata:hit_result', onHitResult);
     socket.on('game:restarted', onRestarted);
+    socket.on('round:intro_started', onRoundIntroStarted);
     return () => {
       socket.off('pinata:pose_sync', onPoseSync);
       socket.off('pinata:hit_result', onHitResult);
       socket.off('game:restarted', onRestarted);
+      socket.off('round:intro_started', onRoundIntroStarted);
     };
-  }, [pushCallout]);
+  }, [pushCallout, soundEnabled, musicEnabled]);
 
   const handleCopyLink = async () => {
     if (!pairUrl) return;
@@ -357,15 +393,19 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
     }
   };
 
-  const turnHeadline = isMyTurn
-    ? '¡Es tu turno!'
-    : isSelectedNext
-      ? '¡Eres el siguiente!'
-      : roomState.turnActive && activePlayerName
-        ? `Ahora golpea ${activePlayerName}`
-        : activePlayerName
-          ? `Sigue ${activePlayerName}`
-          : 'Esperando participantes';
+  const turnHeadline = roomState.roundIntroEndsAt !== null
+    ? '¡Listos! Vamos a comenzar!'
+    : roomState.turnSongOutro
+      ? '¡Tiempo! Terminando canción...'
+      : isMyTurn
+        ? '¡Es tu turno!'
+        : isSelectedNext
+          ? '¡Eres el siguiente!'
+          : roomState.turnActive && activePlayerName
+            ? `Ahora golpea ${activePlayerName}`
+            : activePlayerName
+              ? `Sigue ${activePlayerName}`
+              : 'Esperando participantes';
 
   return (
     <div
@@ -505,6 +545,16 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
 
           <button
             type="button"
+            onClick={() => setHelpOpen(true)}
+            className="loteria-btn p-2 rounded-[6px] bg-[#FBF7EE] text-[#1E6FA8]"
+            title="Cómo se juega y vinculación con celular"
+            aria-label="Cómo se juega y vinculación con celular"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={onLeaveRoom}
             className="loteria-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#FBF7EE] text-[#C82829] text-xs font-extrabold"
             title="Salir del juego"
@@ -594,13 +644,24 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
         })}
       </div>
 
-      {/* Turn song played locally (host keeps authoritative timing) */}
-      <YouTubeSongPlayer
-        ref={ytPlayerRef}
-        videoId={roomState.config.turnYoutubeVideoId}
-        active={songActive}
-        muted={!musicEnabled || !soundEnabled}
-      />
+      {/* Floating Round Intro Banner ("¡Listos! Vamos a comenzar!" + 5->0 countdown) */}
+      {roomState.roundIntroEndsAt !== null && (
+        <RoundIntroBanner
+          roundIntroEndsAt={roomState.roundIntroEndsAt}
+          firstPlayerName={activePlayerInfo?.name ?? null}
+          firstPlayerColor={activePlayerInfo?.color ?? null}
+        />
+      )}
+
+      {/* Custom YouTube turn song played locally only when host picked a custom YouTube URL */}
+      {!isDefaultLocalTurnSong && (
+        <YouTubeSongPlayer
+          ref={ytPlayerRef}
+          videoId={roomState.config.turnYoutubeVideoId}
+          active={songActive}
+          muted={!musicEnabled || !soundEnabled}
+        />
+      )}
 
       {/* Bottom-left: read-only turn status & queue */}
       <aside className="fixed bottom-5 left-5 z-20 w-64 loteria-card">
@@ -620,7 +681,19 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             )}
           </div>
 
-          {songActive && (
+          {roomState.turnSongOutro ? (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-extrabold">
+                <span className="inline-flex items-center gap-1 text-[#7A3F00]">
+                  <Music2 className="w-3 h-3 animate-pulse" />
+                  ¡Tiempo! Terminando canción...
+                </span>
+              </div>
+              <div className="w-full h-2.5 rounded-[3px] bg-[#EFE4CC] overflow-hidden border-[1.5px] border-[#261A16]">
+                <div className="h-full w-full bg-[#E5A91A] animate-pulse" />
+              </div>
+            </div>
+          ) : songActive && (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[10px] font-extrabold">
                 <span className="inline-flex items-center gap-1 text-[#C82829]">
@@ -783,6 +856,9 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
           </div>
         </div>
       )}
+
+      {/* Floating Help Guide Modal (Guest) */}
+      {helpOpen && <HelpGuideModal audience="guest" onClose={() => setHelpOpen(false)} />}
     </div>
   );
 };

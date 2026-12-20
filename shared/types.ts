@@ -118,6 +118,14 @@ export interface RoomState {
   activePlayerId: string | null;
   /** True only after the Host presses the Start Turn button while the song is playing */
   turnActive: boolean;
+  /** True once the round intro has completed and the first turn has started */
+  roundStarted: boolean;
+  /** Epoch ms when the 16s round intro banner finishes and Turn 1 auto-starts */
+  roundIntroEndsAt: number | null;
+  /** True after hitting cutoff (19s) while the default turn song plays its outro (19s-24s) */
+  turnSongOutro: boolean;
+  /** Epoch ms when the turn song outro finishes and advances to the next player */
+  turnSongOutroEndsAt: number | null;
   turnStartedAt: number | null;
   turnDurationSec: number | null;
   swingsLeftInTurn: number;
@@ -232,6 +240,40 @@ export interface RoomClosedPayload {
   reason: string;
 }
 
+export interface HostMusicStatePayload {
+  roomCode: string;
+  paused: boolean;
+  currentTrackIndex: number;
+  unlocked: boolean;
+}
+
+export interface HostMusicControlPayload {
+  roomCode: string;
+  action: 'toggle_pause' | 'next_track' | 'select_track';
+  trackIndex?: number;
+}
+
+export interface HostRemotePairAck {
+  ok: boolean;
+  pairToken?: string;
+  expiresAt?: number;
+  error?: string;
+}
+
+export interface HostRemoteAuthPayload {
+  roomCode: string;
+  pairToken?: string;
+  remoteToken?: string;
+}
+
+export interface HostRemoteAuthAck {
+  ok: boolean;
+  remoteToken?: string;
+  state?: RoomState;
+  musicState?: HostMusicStatePayload;
+  error?: string;
+}
+
 export interface PinataPoseSync {
   x: number;
   y: number;
@@ -264,6 +306,10 @@ export function formatRoomCode(code: string): string {
 }
 
 export const DEFAULT_YOUTUBE_VIDEO_ID = '4zpwneFV0CQ';
+export const DEFAULT_TURN_CUTOFF_SEC = 19;
+export const DEFAULT_TURN_SONG_END_SEC = 24;
+export const ROUND_INTRO_DURATION_MS = 16_000;
+export const ROUND_INTRO_COUNTDOWN_SEC = 5;
 
 export const DEFAULT_PINATA_CONFIG: PinataConfig = {
   presetId: 'burrito',

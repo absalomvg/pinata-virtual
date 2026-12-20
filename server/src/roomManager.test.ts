@@ -57,11 +57,11 @@ describe('RoomManager', () => {
     });
     expect(beforeStart.ok).toBe(false);
 
-    // Host clicks "Iniciar turno de Ana" with YouTube song duration (e.g. 38s)
+    // Host clicks "Iniciar turno de Ana" — default local song caps hitting window at 19s
     const started = manager.startTurn(created.code, 38, 10_000)!;
     expect(started.turnActive).toBe(true);
-    expect(started.turnDurationSec).toBe(38);
-    expect(started.turnEndsAt).toBe(48_000);
+    expect(started.turnDurationSec).toBe(19);
+    expect(started.turnEndsAt).toBe(29_000);
 
     // Player 2 cannot swing during Ana's song
     const wrongTurn = manager.registerSwing(created.code, p2.playerId, {
@@ -371,5 +371,147 @@ describe('RoomManager', () => {
     expect(secondDrop!.state.players[0].linkedDevices).toBe(0);
     expect(secondDrop!.state.activePlayerId).toBeNull();
     expect(secondDrop!.state.turnActive).toBe(false);
+  });
+
+  it('supports single-use Host Remote QR auth, replay rejection, reconnect, and dual remote+player disconnect', () => {
+    const manager = new RoomManager({ rng: () => 0.3 });
+    const { state } = manager.createRoom('host-screen', { title: 'Control Remoto' });
+
+    // Never leak remote secrets in public RoomState
+    expect('hostRemoteToken' in state).toBe(false);
+    expect('pendingRemotePairToken' in state).toBe(false);
+
+    const qr = manager.createHostRemotePairToken(state.code, 10_000);
+    expect(qr.ok).toBe(true);
+    expect(qr.pairToken).toBeTruthy();
+
+    // Invalid token rejected
+    const bad = manager.authenticateHostRemote(state.code, 'evil-sock', { pairToken: 'nope' }, 11_000);
+    expect(bad.ok).toBe(false);
+    expect(manager.isHostOrRemote(state.code, 'evil-sock')).toBe(false);
+
+    // Valid single-use QR authorizes remote socket (but NOT primary isHost)
+    const ok = manager.authenticateHostRemote(state.code, 'remote-1', { pairToken: qr.pairToken }, 12_000);
+    expect(ok.ok).toBe(true);
+    expect(ok.remoteToken).toBeTruthy();
+    expect(manager.isHost(state.code, 'remote-1')).toBe(false);
+    expect(manager.isHostRemote(state.code, 'remote-1')).toBe(true);
+    expect(manager.isHostOrRemote(state.code, 'remote-1')).toBe(true);
+
+    // Replay of consumed single-use QR is rejected
+    const replay = manager.authenticateHostRemote(state.code, 'remote-2', { pairToken: qr.pairToken }, 13_000);
+    expect(replay.ok).toBe(false);
+
+    // Remote host also registers as a player on the same socket
+    const joined = manager.joinPlayer(state.code, 'remote-1', 'Absa', '#D91E63');
+    expect(joined.ok).toBe(true);
+    if (!joined.ok) return;
+
+    // Disconnect removes BOTH remote authorization and player connection
+    const drop = manager.disconnectSocket('remote-1');
+    expect(drop).not.toBeNull();
+    expect(drop!.isHost).toBe(false);
+    expect(drop!.state.players[0].connected).toBe(false);
+    expect(manager.isHostRemote(state.code, 'remote-1')).toBe(false);
+
+    // Reconnect using saved remoteToken succeeds
+    const recon = manager.authenticateHostRemote(state.code, 'remote-3', { remoteToken: ok.remoteToken }, 20_000);
+    expect(recon.ok).toBe(true);
+    expect(manager.isHostRemote(state.code, 'remote-3')).toBe(true);
+
+    // Music state updates cleanly
+    const ms = manager.updateMusicState(state.code, { paused: true, currentTrackIndex: 2, unlocked: true });
+    expect(ms).toEqual({ roomCode: state.code, paused: true, currentTrackIndex: 2, unlocked: true });
+  });
+
+  it('runs 16s round intro, auto-starts Turn 1 once, keeps Turn 2 manual, and resets on restart', () => {
+    const manager = new RoomManager({ rng: () => 0.1 });
+    const { state } = manager.createRoom('host-1');
+    const p1 = manager.joinPlayer(state.code, 's1', 'Ana', '#C82829');
+    const p2 = manager.joinPlayer(state.code, 's2', 'Luis', '#1E6FA8');
+    expect(p1.ok && p2.ok).toBe(true);
+    if (!p1.ok || !p2.ok) return;
+
+    expect(p1.state.roundStarted).toBe(false);
+    expect(p1.state.roundIntroEndsAt).toBeNull();
+
+    const intro = manager.startRoundIntro(state.code, 16_000, 100_000)!;
+    expect(intro.roundIntroEndsAt).toBe(116_000);
+    expect(intro.roundStarted).toBe(false);
+    expect(intro.turnActive).toBe(false);
+
+    // Second call while intro is running is ignored
+    expect(manager.startRoundIntro(state.code, 16_000, 101_000)).toBeNull();
+
+    // Before 16s elapsed, nothing starts
+    expect(manager.tickTimers(115_900)).toEqual([]);
+
+    // At 16s, ticker completes intro and auto-starts Turn 1 with playTurnSong flag
+    const ticks = manager.tickTimers(116_000);
+    expect(ticks.length).toBe(1);
+    expect(ticks[0].playTurnSong).toBe(true);
+    expect(ticks[0].state.roundStarted).toBe(true);
+    expect(ticks[0].state.roundIntroEndsAt).toBeNull();
+    expect(ticks[0].state.turnActive).toBe(true);
+    expect(ticks[0].state.activePlayerId).toBe(p1.playerId);
+
+    // After Turn 1 ends, Turn 2 waits for manual click (turnActive = false)
+    const afterT1 = manager.endTurn(state.code, { advance: true })!;
+    expect(afterT1.roundStarted).toBe(true);
+    expect(afterT1.turnActive).toBe(false);
+    expect(afterT1.activePlayerId).toBe(p2.playerId);
+
+    // Restart resets roundStarted so "Iniciar ronda" appears again
+    const restarted = manager.restartRound(state.code)!;
+    expect(restarted.roundStarted).toBe(false);
+    expect(restarted.roundIntroEndsAt).toBeNull();
+  });
+
+  it('cuts off default song hitting window at 19s, blocks swings during outro, and advances at 24s while preserving custom YouTube durations', () => {
+    const manager = new RoomManager({ rng: () => 0.1 });
+    const { state } = manager.createRoom('host-1');
+    const p1 = manager.joinPlayer(state.code, 's1', 'Ana', '#C82829');
+    const p2 = manager.joinPlayer(state.code, 's2', 'Luis', '#1E6FA8');
+    expect(p1.ok && p2.ok).toBe(true);
+    if (!p1.ok || !p2.ok) return;
+
+    // Default song caps hitting duration at 19s even if metadata claims 30s
+    const started = manager.startTurn(state.code, 30, 1_000)!;
+    expect(started.turnDurationSec).toBe(19);
+    expect(started.turnEndsAt).toBe(20_000);
+
+    const updated = manager.updateTurnDuration(state.code, 24)!;
+    expect(updated.turnDurationSec).toBe(19);
+
+    // At second 19, cutoff disables swings WITHOUT advancing activePlayerId yet
+    const outro = manager.cutoffTurnForSongOutro(state.code, 5, 20_000)!;
+    expect(outro.turnActive).toBe(false);
+    expect(outro.turnSongOutro).toBe(true);
+    expect(outro.turnSongOutroEndsAt).toBe(25_000);
+    expect(outro.activePlayerId).toBe(p1.playerId);
+
+    const blockedSwing = manager.registerSwing(state.code, p1.playerId, {
+      power: 0.9,
+      dirX: 1,
+      dirY: 0,
+      peakOmega: 500,
+      peakAccel: 22,
+      source: 'gyro',
+      timestamp: 21_000,
+    });
+    expect(blockedSwing.ok).toBe(false);
+
+    // Fallback ticker advances after outro finishes
+    const outroTick = manager.tickTimers(26_600);
+    expect(outroTick.length).toBe(1);
+    expect(outroTick[0].stopTurnSong).toBe(true);
+    expect(outroTick[0].state.turnSongOutro).toBe(false);
+    expect(outroTick[0].state.activePlayerId).toBe(p2.playerId);
+
+    // Custom YouTube song keeps its full duration (no 19s cap)
+    manager.updateConfig(state.code, { turnYoutubeVideoId: 'dQw4w9WgXcQ' });
+    const customTurn = manager.startTurn(state.code, 38, 30_000)!;
+    expect(customTurn.turnDurationSec).toBe(38);
+    expect(customTurn.turnEndsAt).toBe(68_000);
   });
 });

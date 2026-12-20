@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bell,
   Hand,
+  HelpCircle,
   LogOut,
   Music2,
   RefreshCw,
@@ -18,20 +19,27 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ROUND_INTRO_COUNTDOWN_SEC,
   STICK_COLORS,
   formatRoomCode,
   normalizeRoomCode,
   type CheckRoomAck,
   type FeedbackSound,
   type HitResultPayload,
+  type HostMusicControlPayload,
+  type HostMusicStatePayload,
+  type HostRemoteAuthAck,
   type JoinPlayerAck,
+  type PinataConfig,
   type RoomClosedPayload,
   type RoomState,
   type SwingPayload,
 } from '../../../shared/types';
 import { getSocket } from '../lib/socket';
 import { LoteriaStickArt, PapelPicadoBanner } from '../components/FestiveDecor';
+import { HelpGuideModal } from '../components/HelpGuideModal';
 import { DesktopGuestStage } from './DesktopGuestStage';
+import { HostRemoteView } from './HostRemoteView';
 import { MobileFeedbackEngine } from './hapticAudio';
 import {
   MobileSensorController,
@@ -43,6 +51,7 @@ import { ScreenWakeLockManager } from './wakeLock';
 interface MobileViewProps {
   initialRoomCode: string;
   initialPair?: { playerId: string; pairToken: string } | null;
+  initialHostRemoteToken?: string | null;
   onNavigateHome?: () => void;
 }
 
@@ -55,6 +64,7 @@ const SOUND_OPTIONS: Array<{ id: FeedbackSound; label: string; emoji: string }> 
 export const MobileView: React.FC<MobileViewProps> = ({
   initialRoomCode,
   initialPair = null,
+  initialHostRemoteToken = null,
   onNavigateHome,
 }) => {
   const isTouchDevice = useMemo(
@@ -95,6 +105,45 @@ export const MobileView: React.FC<MobileViewProps> = ({
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [socketConnected, setSocketConnected] = useState(() => getSocket().connected);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const remoteStorageKey = useMemo(() => {
+    const clean = normalizeRoomCode(roomCode);
+    return clean ? `pinata_host_remote_${clean}` : '';
+  }, [roomCode]);
+  const [isHostRemote, setIsHostRemote] = useState(false);
+  const [hostRemoteLoading, setHostRemoteLoading] = useState(() => {
+    if (initialHostRemoteToken) return true;
+    const clean = normalizeRoomCode(initialRoomCode);
+    if (!clean || typeof window === 'undefined') return false;
+    try {
+      return Boolean(window.sessionStorage.getItem(`pinata_host_remote_${clean}`));
+    } catch {
+      return false;
+    }
+  });
+  const [hostRemoteError, setHostRemoteError] = useState<string | null>(null);
+  const [hostMusicState, setHostMusicState] = useState<HostMusicStatePayload>(() => ({
+    roomCode: normalizeRoomCode(initialRoomCode),
+    paused: false,
+    currentTrackIndex: 0,
+    unlocked: false,
+  }));
+  const pendingHostPairTokenRef = useRef<string | null>(initialHostRemoteToken);
+  const hostRemoteTokenRef = useRef<string | null>(
+    (() => {
+      if (typeof window === 'undefined') return null;
+      const clean = normalizeRoomCode(initialRoomCode);
+      if (!clean) return null;
+      try {
+        return window.sessionStorage.getItem(`pinata_host_remote_${clean}`);
+      } catch {
+        return null;
+      }
+    })(),
+  );
+  const isHostRemoteRef = useRef(false);
+  isHostRemoteRef.current = isHostRemote;
 
   const feedbackRef = useRef<MobileFeedbackEngine | null>(null);
   const sensorRef = useRef<MobileSensorController | null>(null);
@@ -151,10 +200,10 @@ export const MobileView: React.FC<MobileViewProps> = ({
   }, [roomState, playerId]);
 
   useEffect(() => {
-    if (!isMyTurn) return;
-    const id = window.setInterval(() => setClockNow(Date.now()), 250);
+    if (!isMyTurn && !roomState?.roundIntroEndsAt && !roomState?.turnSongOutro) return;
+    const id = window.setInterval(() => setClockNow(Date.now()), 200);
     return () => window.clearInterval(id);
-  }, [isMyTurn]);
+  }, [isMyTurn, roomState?.roundIntroEndsAt, roomState?.turnSongOutro]);
 
   const queuePosition = useMemo(() => {
     if (!roomState || !playerId) return -1;
@@ -303,6 +352,82 @@ export const MobileView: React.FC<MobileViewProps> = ({
     };
   }, [isMyTurn]);
 
+  // Authenticate Host Remote when arriving via private ?hostRemote=... QR or saved sessionStorage token
+  useEffect(() => {
+    const cleanCode = normalizeRoomCode(roomCode);
+    if (!cleanCode) return;
+    const pairTok = pendingHostPairTokenRef.current;
+    const savedTok = hostRemoteTokenRef.current;
+    if (!pairTok && !savedTok) return;
+
+    const socket = getSocket();
+    const authenticate = () => {
+      const nextPair = pendingHostPairTokenRef.current;
+      const nextSaved = hostRemoteTokenRef.current;
+      if (!nextPair && !nextSaved) return;
+      socket.emit(
+        'host:auth_remote',
+        {
+          roomCode: cleanCode,
+          pairToken: nextPair || undefined,
+          remoteToken: nextPair ? undefined : nextSaved || undefined,
+        },
+        (ack: HostRemoteAuthAck) => {
+          setHostRemoteLoading(false);
+          if (!ack?.ok || !ack.state || !ack.remoteToken) {
+            pendingHostPairTokenRef.current = null;
+            hostRemoteTokenRef.current = null;
+            try {
+              if (remoteStorageKey) window.sessionStorage.removeItem(remoteStorageKey);
+            } catch {
+              // ignore
+            }
+            setIsHostRemote(false);
+            setHostRemoteError(ack?.error || 'No se pudo autorizar el control remoto de anfitrión.');
+            if (initialHostRemoteToken) {
+              window.history.replaceState({}, '', `/join/${cleanCode}`);
+            }
+            return;
+          }
+          pendingHostPairTokenRef.current = null;
+          hostRemoteTokenRef.current = ack.remoteToken;
+          try {
+            if (remoteStorageKey) {
+              window.sessionStorage.setItem(remoteStorageKey, ack.remoteToken);
+            }
+          } catch {
+            // ignore
+          }
+          setHostRemoteError(null);
+          setIsHostRemote(true);
+          setRoomState(ack.state);
+          if (ack.musicState) setHostMusicState(ack.musicState);
+          void wakeLockRef.current?.enable();
+          if (initialHostRemoteToken) {
+            window.history.replaceState({}, '', `/join/${ack.state.code}`);
+          }
+        },
+      );
+    };
+
+    const onMusicState = (next: HostMusicStatePayload) => {
+      setHostMusicState(next);
+    };
+
+    socket.on('connect', authenticate);
+    socket.on('host:music_state', onMusicState);
+    if (!socket.connected) {
+      socket.connect();
+    } else {
+      authenticate();
+    }
+
+    return () => {
+      socket.off('connect', authenticate);
+      socket.off('host:music_state', onMusicState);
+    };
+  }, [roomCode, remoteStorageKey, initialHostRemoteToken]);
+
   // Socket listeners + automatic resync when phone unlocks / reconnects
   useEffect(() => {
     const socket = getSocket();
@@ -375,19 +500,21 @@ export const MobileView: React.FC<MobileViewProps> = ({
 
     const onRoomState = (next: RoomState) => {
       setRoomState(next);
-      // If this player was removed by the host, cleanly exit to join screen
+      // If this player was removed by the host, exit player role cleanly (keeping Host Remote active!)
       const sess = sessionRef.current;
       if (sess && !next.players.some((p) => p.id === sess.playerId)) {
         sessionRef.current = null;
         setPairToken(null);
         setPairedAsMobile(false);
-        void wakeLockRef.current?.disable();
         sensorRef.current?.stop();
         setSensorStatus('idle');
         setHasGyroSignal(false);
         setPlayerId(null);
-        setRoomState(null);
-        setJoinError('Saliste de la lista de participantes. Puedes volver a entrar cuando gustes.');
+        if (!isHostRemoteRef.current) {
+          void wakeLockRef.current?.disable();
+          setRoomState(null);
+          setJoinError('Saliste de la lista de participantes. Puedes volver a entrar cuando gustes.');
+        }
       }
     };
 
@@ -432,6 +559,14 @@ export const MobileView: React.FC<MobileViewProps> = ({
 
     const onRoomClosed = (payload: RoomClosedPayload) => {
       sessionRef.current = null;
+      hostRemoteTokenRef.current = null;
+      pendingHostPairTokenRef.current = null;
+      try {
+        if (remoteStorageKey) window.sessionStorage.removeItem(remoteStorageKey);
+      } catch {
+        // ignore
+      }
+      setIsHostRemote(false);
       setPairToken(null);
       setPairedAsMobile(false);
       void wakeLockRef.current?.disable();
@@ -644,14 +779,41 @@ export const MobileView: React.FC<MobileViewProps> = ({
     sessionRef.current = null;
     setPairToken(null);
     setPairedAsMobile(false);
-    void wakeLockRef.current?.disable();
     sensorRef.current?.stop();
     setSensorStatus('idle');
     setHasGyroSignal(false);
     setPlayerId(null);
-    setRoomState(null);
     setLastOutcome(null);
     setJoinError(null);
+    if (!isHostRemoteRef.current) {
+      void wakeLockRef.current?.disable();
+      setRoomState(null);
+    }
+  };
+
+  const handleExitHostRemote = () => {
+    if (roomState && playerId) {
+      getSocket().emit('player:leave', {
+        roomCode: roomState.code,
+        playerId,
+      });
+    }
+    sessionRef.current = null;
+    hostRemoteTokenRef.current = null;
+    pendingHostPairTokenRef.current = null;
+    try {
+      if (remoteStorageKey) window.sessionStorage.removeItem(remoteStorageKey);
+    } catch {
+      // ignore
+    }
+    setIsHostRemote(false);
+    setPlayerId(null);
+    setRoomState(null);
+    setPairToken(null);
+    setPairedAsMobile(false);
+    sensorRef.current?.stop();
+    void wakeLockRef.current?.disable();
+    onNavigateHome?.();
   };
 
   // Fallback touch/swipe strike handler
@@ -685,6 +847,111 @@ export const MobileView: React.FC<MobileViewProps> = ({
       timestamp: performance.now(),
     });
   };
+
+  // ---------------- HOST REMOTE MOBILE CONTROLLER (OPTION B, NO 3D) ----------------
+  if (hostRemoteLoading) {
+    return (
+      <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col">
+        <PapelPicadoBanner variant="compact" />
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="loteria-card max-w-sm w-full">
+            <div className="loteria-card-inner border-[#D91E63] p-6 text-center space-y-3">
+              <div className="text-4xl animate-bounce">🪅</div>
+              <h1 className="font-display text-2xl font-black">Conectando control de anfitrión...</h1>
+              <p className="font-mono text-xs font-bold text-[#665249]">PIN {formatRoomCode(roomCode)}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isHostRemote && roomState) {
+    return (
+      <HostRemoteView
+        roomState={roomState}
+        musicState={hostMusicState}
+        socketConnected={socketConnected}
+        wakeLockActive={wakeLockActive}
+        clockNow={clockNow}
+        playerId={playerId}
+        playerName={name}
+        onChangePlayerName={setName}
+        playerColor={color}
+        onChangePlayerColor={setColor}
+        feedbackSound={feedbackSound}
+        onSelectFeedbackSound={(id) => {
+          setFeedbackSound(id);
+          feedbackRef.current?.unlock();
+          feedbackRef.current?.playHitFeedback('hit', id, 0.85);
+        }}
+        onCycleSound={handleCycleSound}
+        joiningAsPlayer={joining}
+        joinError={joinError}
+        onJoinAsPlayer={handleJoin}
+        onLeaveAsPlayer={handleLeaveRoom}
+        isMyTurn={isMyTurn}
+        isSelectedNext={isSelectedNext}
+        queuePosition={queuePosition}
+        showGyroControls={showGyroControls}
+        sensorStatus={sensorStatus}
+        onActivateSensors={() => void activateSensors()}
+        sensitivity={sensitivity}
+        onChangeSensitivity={setSensitivity}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((v) => !v)}
+        vibrateEnabled={vibrateEnabled}
+        onToggleVibrate={() => setVibrateEnabled((v) => !v)}
+        motionLevel={motionLevel}
+        lastOutcome={lastOutcome}
+        flashColor={flashColor}
+        onPadPointerDown={handlePadPointerDown}
+        onPadPointerUp={handlePadPointerUp}
+        onPassTurn={handlePassTurn}
+        onStartRound={() => getSocket().emit('round:start', { roomCode: roomState.code })}
+        onStartTurn={() => getSocket().emit('turn:start', { roomCode: roomState.code })}
+        onEndTurn={() => getSocket().emit('turn:end', { roomCode: roomState.code, advance: true })}
+        onSelectPlayer={(pid) => getSocket().emit('turn:select_player', { roomCode: roomState.code, playerId: pid })}
+        onRemovePlayer={(pid) => getSocket().emit('turn:remove_player', { roomCode: roomState.code, playerId: pid })}
+        onUpdateConfig={(patch: Partial<PinataConfig>) =>
+          getSocket().emit('pinata:update_config', { roomCode: roomState.code, patch })
+        }
+        onRestartRound={() => getSocket().emit('game:restart', { roomCode: roomState.code })}
+        onMusicControl={(action: HostMusicControlPayload['action'], trackIndex?: number) =>
+          getSocket().emit('host:music_control', { roomCode: roomState.code, action, trackIndex })
+        }
+        onShuffleStrikeZones={() => getSocket().emit('host:strike_shuffle', { roomCode: roomState.code })}
+        onExitRemote={handleExitHostRemote}
+      />
+    );
+  }
+
+  if (hostRemoteError && (!playerId || !roomState)) {
+    return (
+      <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col">
+        <PapelPicadoBanner variant="compact" />
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="loteria-card max-w-sm w-full">
+            <div className="loteria-card-inner border-[#C82829] p-6 text-center space-y-4">
+              <div className="text-4xl">🔒</div>
+              <h1 className="font-display text-2xl font-black">QR de anfitrión no válido</h1>
+              <p className="text-xs text-[#665249] leading-relaxed">{hostRemoteError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setHostRemoteError(null);
+                  if (onNavigateHome) onNavigateHome();
+                }}
+                className="loteria-btn px-5 py-2.5 rounded-[4px] bg-[#C82829] text-[#FBF7EE] text-xs font-extrabold uppercase"
+              >
+                Volver al inicio
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // ---------------- 1-TAP MOBILE PAIRING SCREEN ----------------
   if (!playerId || !roomState) {
@@ -757,16 +1024,28 @@ export const MobileView: React.FC<MobileViewProps> = ({
         <PapelPicadoBanner variant="compact" />
 
         <div className="max-w-md w-full mx-auto space-y-4 px-4 pt-3 pb-10 flex-1 flex flex-col justify-center">
-          {onNavigateHome && (
+          <div className="flex items-center justify-between gap-2">
+            {onNavigateHome ? (
+              <button
+                type="button"
+                onClick={onNavigateHome}
+                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#665249] hover:text-[#261A16] transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Volver al inicio
+              </button>
+            ) : (
+              <span />
+            )}
             <button
               type="button"
-              onClick={onNavigateHome}
-              className="self-start inline-flex items-center gap-1.5 text-xs font-extrabold text-[#665249] hover:text-[#261A16] transition"
+              onClick={() => setHelpOpen(true)}
+              className="loteria-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-[#FBF7EE] text-[#1E6FA8] text-[11px] font-extrabold"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Volver al inicio
+              <HelpCircle className="w-3.5 h-3.5" />
+              ¿Cómo se juega?
             </button>
-          )}
+          </div>
 
           <div className="text-center space-y-1.5">
             <div className="kermes-stamp inline-flex items-center gap-1.5 px-3 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-[0.1em]">
@@ -921,6 +1200,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
             </span>
           </div>
         </div>
+        {helpOpen && <HelpGuideModal audience="guest" onClose={() => setHelpOpen(false)} />}
       </div>
     );
   }
@@ -1044,6 +1324,15 @@ export const MobileView: React.FC<MobileViewProps> = ({
                       ? 'Corneta'
                       : 'Cencerro'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  className="p-1.5 rounded-[4px] border-[1.5px] border-[#261A16] bg-[#FBF7EE] text-[#1E6FA8]"
+                  title="Cómo se juega y vinculación con celular"
+                  aria-label="Cómo se juega y vinculación con celular"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
 
@@ -1067,6 +1356,45 @@ export const MobileView: React.FC<MobileViewProps> = ({
                       {roomState.stats.breakerName}
                     </strong>
                     . Espera en esta pantalla para la siguiente piñata.
+                  </p>
+                </div>
+              ) : roomState.roundIntroEndsAt !== null ? (
+                <div className="space-y-3.5 max-w-xs w-full">
+                  <div className="kermes-stamp inline-flex items-center gap-1.5 px-3 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wider">
+                    <Music2 className="w-3.5 h-3.5 animate-bounce" />
+                    ¡Atención!
+                  </div>
+                  <h2 className="font-display text-3xl font-black text-[#261A16] leading-tight">
+                    ¡Listos! Vamos a comenzar!
+                  </h2>
+                  {(() => {
+                    const rem = Math.max(0, (roomState.roundIntroEndsAt - clockNow) / 1000);
+                    const showNum = rem <= ROUND_INTRO_COUNTDOWN_SEC;
+                    const digit = rem <= 0.35 ? 0 : Math.min(ROUND_INTRO_COUNTDOWN_SEC, Math.ceil(rem));
+                    return showNum ? (
+                      <div
+                        key={digit}
+                        className="animate-countdown-pop mx-auto w-24 h-24 rounded-full bg-[#C82829] text-[#FBF7EE] border-[3.5px] border-[#261A16] shadow-[4px_4px_0_#261A16] flex items-center justify-center font-display text-6xl font-black"
+                      >
+                        {digit}
+                      </div>
+                    ) : (
+                      <p className="text-xs font-bold text-[#1F5F3D] bg-[#2A7B4F]/12 border border-[#2A7B4F] rounded-[4px] px-3 py-2">
+                        {isSelectedNext
+                          ? '¡Tú abres la ronda! Prepara tu palo de piñata.'
+                          : `Primer turno: ${activePlayerName || 'Jugador'}`}
+                      </p>
+                    );
+                  })()}
+                </div>
+              ) : roomState.turnSongOutro ? (
+                <div className="space-y-3 max-w-xs w-full">
+                  <div className="text-4xl animate-pulse">🎵</div>
+                  <h2 className="font-display text-2xl font-black text-[#261A16]">
+                    ¡Tiempo! Terminando canción...
+                  </h2>
+                  <p className="text-xs text-[#665249]">
+                    Esperando a que termine la pista para anunciar el siguiente turno.
                   </p>
                 </div>
               ) : isMyTurn ? (
@@ -1298,6 +1626,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
           </div>
         </div>
       </div>
+      {helpOpen && <HelpGuideModal audience="guest" onClose={() => setHelpOpen(false)} />}
     </div>
   );
 };

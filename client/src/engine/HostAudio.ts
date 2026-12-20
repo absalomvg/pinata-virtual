@@ -52,6 +52,11 @@ export class HostAudio {
   private playlistLoadedUrl = '';
   private currentTrackIndex = 0;
   private trackChangeCb: ((index: number) => void) | null = null;
+  private roundIntroAudio: HTMLAudioElement | null = null;
+  private turnSongAudio: HTMLAudioElement | null = null;
+  private turnSongMuted = false;
+  private turnSongPollTimer: number | null = null;
+  private turnSongOnEnded: (() => void) | null = null;
   private celSource: AudioBufferSourceNode | null = null;
   private bgStopTimer: number | null = null;
   private celStopTimer: number | null = null;
@@ -282,6 +287,12 @@ export class HostAudio {
     if (muted) {
       this.stopCelebrationMusic();
       this.stopBackgroundMusic();
+      this.stopRoundIntro();
+      if (this.turnSongAudio) {
+        this.turnSongAudio.muted = true;
+      }
+    } else if (this.turnSongAudio) {
+      this.turnSongAudio.muted = this.turnSongMuted;
     }
   }
 
@@ -480,6 +491,115 @@ export class HostAudio {
     this.bgPlaying = false;
     this.pausePlaylistAudio();
     this.stopMidiLoop();
+  }
+
+  /** Plays the trimmed 16s Toro Mambo round intro clip (/sfx/toro-mambo-intro.mp3) */
+  playRoundIntro(): void {
+    if (this.muted) return;
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    this.ensureContext();
+    this.stopBackgroundMusic();
+    this.stopLocalTurnSong();
+    if (!this.roundIntroAudio) {
+      const el = new Audio('/sfx/toro-mambo-intro.mp3');
+      el.preload = 'auto';
+      el.volume = 0.78;
+      this.roundIntroAudio = el;
+    }
+    this.roundIntroAudio.muted = this.muted;
+    this.roundIntroAudio.volume = 0.78;
+    try {
+      this.roundIntroAudio.currentTime = 0;
+    } catch {
+      // ignore if not seekable yet
+    }
+    this.roundIntroAudio.play().catch(() => {
+      // Ignore autoplay rejection until next user gesture
+    });
+  }
+
+  stopRoundIntro(): void {
+    if (!this.roundIntroAudio) return;
+    this.roundIntroAudio.pause();
+    try {
+      this.roundIntroAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+  }
+
+  /** Plays the local "¡Dale, dale, dale!" turn track (/music/dale-pinata.mp3, ~24.04s) */
+  playLocalTurnSong(callbacks?: {
+    onProgress?: (currentSec: number, durationSec: number) => void;
+    onEnded?: () => void;
+  }): void {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    this.ensureContext();
+    this.stopBackgroundMusic();
+    this.stopRoundIntro();
+    this.stopLocalTurnSong();
+
+    if (!this.turnSongAudio) {
+      const el = new Audio('/music/dale-pinata.mp3');
+      el.preload = 'auto';
+      el.volume = 0.85;
+      el.addEventListener('ended', () => {
+        if (this.turnSongPollTimer !== null) {
+          window.clearInterval(this.turnSongPollTimer);
+          this.turnSongPollTimer = null;
+        }
+        const cb = this.turnSongOnEnded;
+        this.turnSongOnEnded = null;
+        cb?.();
+      });
+      this.turnSongAudio = el;
+    }
+
+    const el = this.turnSongAudio;
+    el.muted = this.muted || this.turnSongMuted;
+    el.volume = 0.85;
+    this.turnSongOnEnded = callbacks?.onEnded ?? null;
+
+    try {
+      el.currentTime = 0;
+    } catch {
+      // ignore if not seekable yet
+    }
+
+    if (callbacks?.onProgress) {
+      const report = callbacks.onProgress;
+      report(0, el.duration && Number.isFinite(el.duration) ? el.duration : 24.04);
+      this.turnSongPollTimer = window.setInterval(() => {
+        const dur = el.duration && Number.isFinite(el.duration) && el.duration > 3 ? el.duration : 24.04;
+        report(el.currentTime || 0, dur);
+      }, 100);
+    }
+
+    el.play().catch(() => {
+      // Ignore autoplay rejection until next user gesture
+    });
+  }
+
+  stopLocalTurnSong(): void {
+    if (this.turnSongPollTimer !== null) {
+      window.clearInterval(this.turnSongPollTimer);
+      this.turnSongPollTimer = null;
+    }
+    this.turnSongOnEnded = null;
+    if (!this.turnSongAudio) return;
+    this.turnSongAudio.pause();
+    try {
+      this.turnSongAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+  }
+
+  setLocalTurnSongMuted(muted: boolean): void {
+    this.turnSongMuted = muted;
+    if (this.turnSongAudio) {
+      this.turnSongAudio.muted = this.muted || muted;
+    }
   }
 
   playOutcome(outcome: HitOutcome, power: number): void {
@@ -693,6 +813,8 @@ export class HostAudio {
   /** Warm pre-rendered fiesta victory celebration loop when the piñata breaks */
   startCelebrationMusic(): void {
     this.stopCelebrationMusic();
+    this.stopRoundIntro();
+    this.stopLocalTurnSong();
     const ctx = this.ensureContext();
     if (!ctx) return;
 

@@ -1,19 +1,24 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
   ChevronDown,
   Copy,
+  HelpCircle,
   Lightbulb,
   LightbulbOff,
   Link2,
   LogOut,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   QrCode,
   RotateCcw,
   Settings,
   Share2,
+  SkipForward,
+  Smartphone,
   Target,
   Users,
   Volume2,
@@ -21,18 +26,25 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_TURN_CUTOFF_SEC,
+  DEFAULT_TURN_SONG_END_SEC,
+  DEFAULT_YOUTUBE_VIDEO_ID,
   formatRoomCode,
   normalizeRoomCode,
   type CloseRoomAck,
   type CreateRoomAck,
   type HitResultPayload,
+  type HostMusicControlPayload,
+  type HostRemotePairAck,
   type PinataConfig,
   type PinataPoseSync,
   type PinataPresetId,
   type RoomState,
   type ServerSwingEvent,
 } from '../../../shared/types';
-import { HostAudio } from '../engine/HostAudio';
+import { HelpGuideModal } from '../components/HelpGuideModal';
+import { RoundIntroBanner } from '../components/RoundIntroBanner';
+import { BG_PLAYLIST_TRACKS, HostAudio } from '../engine/HostAudio';
 import { PinataScene } from '../engine/PinataScene';
 import { generatePresetThumbnails, getCachedThumbnail } from '../engine/pinataThumbnails';
 import { PapelPicadoBanner } from '../components/FestiveDecor';
@@ -100,6 +112,7 @@ export const HostView: React.FC<HostViewProps> = ({
   const [qrHidden, setQrHidden] = useState(false);
   const [strikePanelHidden, setStrikePanelHidden] = useState(true);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [pinataPickerOpen, setPinataPickerOpen] = useState(false);
   const [presetThumbs, setPresetThumbs] = useState<Partial<Record<PinataPresetId, string>>>(() => {
     const initial: Partial<Record<PinataPresetId, string>> = {};
@@ -111,7 +124,12 @@ export const HostView: React.FC<HostViewProps> = ({
   });
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [bgMusicPaused, setBgMusicPaused] = useState(false);
+  const [musicHovered, setMusicHovered] = useState(false);
   const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
+  const [remoteQrOpen, setRemoteQrOpen] = useState(false);
+  const [remoteQrDataUrl, setRemoteQrDataUrl] = useState('');
+  const [remoteQrLoading, setRemoteQrLoading] = useState(false);
+  const [remoteQrError, setRemoteQrError] = useState<string | null>(null);
   const [turnStarting, setTurnStarting] = useState(false);
   const [highQuality, setHighQuality] = useState(true);
   const [inStrikeZone, setInStrikeZone] = useState(true);
@@ -123,12 +141,20 @@ export const HostView: React.FC<HostViewProps> = ({
   const [closingRoom, setClosingRoom] = useState(false);
 
   const pinataPickerRef = useRef<HTMLDivElement | null>(null);
+  const selectedPresetBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevTurnRunningRef = useRef(false);
+  const hasAutoHiddenPanelsRef = useRef(false);
+  const lastCutoffTurnStartedAtRef = useRef<number | null>(null);
+  const lastOutroEndedAtRef = useRef<number | null>(null);
   const lastLoadedPresetKeyRef = useRef<string>('');
   const lastTurnStartedAtRef = useRef<number | null>(null);
   const manualShuffleBeforeTurnRef = useRef(false);
   const roomStateRef = useRef<RoomState | null>(null);
   roomStateRef.current = roomState;
+  const audioUnlockedRef = useRef(audioUnlocked);
+  audioUnlockedRef.current = audioUnlocked;
+  const bgMusicPausedRef = useRef(bgMusicPaused);
+  bgMusicPausedRef.current = bgMusicPaused;
 
   const canNativeShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -267,6 +293,80 @@ export const HostView: React.FC<HostViewProps> = ({
     }, 1100);
   }, []);
 
+  const stopTurnSongPlayback = useCallback(() => {
+    audioRef.current?.stopLocalTurnSong();
+    ytPlayerRef.current?.stop();
+    setSongProgress(null);
+  }, []);
+
+  const startTurnSongPlayback = useCallback((): number | null => {
+    const cur = roomStateRef.current;
+    const isLocalDefault =
+      !cur ||
+      (cur.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
+    audioRef.current?.unlock();
+    setAudioUnlocked(true);
+    audioRef.current?.stopBackgroundMusic();
+    audioRef.current?.stopRoundIntro();
+
+    if (isLocalDefault) {
+      ytPlayerRef.current?.stop();
+      setSongProgress({ currentSec: 0, durationSec: DEFAULT_TURN_CUTOFF_SEC });
+      audioRef.current?.playLocalTurnSong({
+        onProgress: (currentSec, durationSec) => {
+          setSongProgress({ currentSec, durationSec });
+          const live = roomStateRef.current;
+          if (!live || live.phase !== 'playing') return;
+          const liveIsDefault =
+            (live.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
+          if (!liveIsDefault) return;
+
+          if (
+            live.turnActive &&
+            currentSec >= DEFAULT_TURN_CUTOFF_SEC &&
+            live.turnStartedAt !== null &&
+            lastCutoffTurnStartedAtRef.current !== live.turnStartedAt
+          ) {
+            lastCutoffTurnStartedAtRef.current = live.turnStartedAt;
+            const remainingSongSec = Math.max(
+              2,
+              (durationSec > DEFAULT_TURN_CUTOFF_SEC ? durationSec : DEFAULT_TURN_SONG_END_SEC) -
+                currentSec,
+            );
+            getSocket().emit('turn:cutoff', {
+              roomCode: live.code,
+              remainingSongSec,
+            });
+          } else if (
+            live.turnSongOutro &&
+            currentSec >= DEFAULT_TURN_SONG_END_SEC &&
+            lastOutroEndedAtRef.current !== live.turnSongOutroEndsAt
+          ) {
+            lastOutroEndedAtRef.current = live.turnSongOutroEndsAt;
+            audioRef.current?.stopLocalTurnSong();
+            setSongProgress(null);
+            getSocket().emit('turn:end', { roomCode: live.code, advance: true });
+          }
+        },
+        onEnded: () => {
+          const live = roomStateRef.current;
+          setSongProgress(null);
+          if (live && (live.turnActive || live.turnSongOutro)) {
+            getSocket().emit('turn:end', { roomCode: live.code, advance: true });
+          }
+        },
+      });
+      return DEFAULT_TURN_CUTOFF_SEC;
+    }
+
+    audioRef.current?.stopLocalTurnSong();
+    const dur = ytPlayerRef.current?.playFromStart() ?? null;
+    if (dur) {
+      setSongProgress({ currentSec: 0, durationSec: dur });
+    }
+    return dur;
+  }, []);
+
   // Connect Socket.IO as Host
   useEffect(() => {
     const socket = getSocket();
@@ -318,17 +418,62 @@ export const HostView: React.FC<HostViewProps> = ({
 
     const onPlayTurnSong = () => {
       setTurnStarting(true);
+      const dur = startTurnSongPlayback();
+      const cur = roomStateRef.current;
+      const isLocalDefault =
+        !cur ||
+        (cur.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
+      if (dur && cur && !isLocalDefault) {
+        socket.emit('turn:update_duration', { roomCode: cur.code, durationSec: dur });
+      }
+    };
+
+    const onStopTurnSong = () => {
+      setTurnStarting(false);
+      stopTurnSongPlayback();
+    };
+
+    const onRoundIntroStarted = () => {
       audioRef.current?.unlock();
       setAudioUnlocked(true);
-      audioRef.current?.stopBackgroundMusic();
-      const dur = ytPlayerRef.current?.playFromStart() ?? null;
-      if (dur) {
-        setSongProgress({ currentSec: 0, durationSec: dur });
-        const cur = roomStateRef.current;
-        if (cur) {
-          socket.emit('turn:update_duration', { roomCode: cur.code, durationSec: dur });
+      audioRef.current?.playRoundIntro();
+    };
+
+    const onMusicControl = (payload: HostMusicControlPayload) => {
+      if (payload.action === 'toggle_pause') {
+        if (!audioUnlockedRef.current) {
+          audioRef.current?.setMuted(false);
+          audioRef.current?.setBgMusicMode('playlist');
+          audioRef.current?.unlock();
+          setBgMusicPaused(false);
+          setAudioUnlocked(true);
+        } else {
+          setBgMusicPaused((v) => !v);
         }
+        return;
       }
+      if (payload.action === 'next_track') {
+        audioRef.current?.setBgMusicMode('playlist');
+        audioRef.current?.unlock();
+        audioRef.current?.nextPlaylistTrack();
+        setBgMusicPaused(false);
+        setAudioUnlocked(true);
+        return;
+      }
+      if (payload.action === 'select_track' && typeof payload.trackIndex === 'number') {
+        audioRef.current?.setBgMusicMode('playlist');
+        audioRef.current?.unlock();
+        audioRef.current?.selectPlaylistTrack(payload.trackIndex);
+        setBgMusicPaused(false);
+        setAudioUnlocked(true);
+      }
+    };
+
+    const onStrikeShuffle = () => {
+      const cur = roomStateRef.current;
+      if (!cur || cur.turnActive) return;
+      sceneRef.current?.shuffleStrikeZones();
+      manualShuffleBeforeTurnRef.current = true;
     };
 
     const onEvaluateSwing = (event: ServerSwingEvent) => {
@@ -363,8 +508,8 @@ export const HostView: React.FC<HostViewProps> = ({
 
       if (result.outcome === 'break') {
         setTurnStarting(false);
-        ytPlayerRef.current?.stop();
-        setSongProgress(null);
+        audioRef.current?.stopRoundIntro();
+        stopTurnSongPlayback();
         window.setTimeout(() => setShowVictoryModal(true), 1700);
       }
     };
@@ -372,7 +517,12 @@ export const HostView: React.FC<HostViewProps> = ({
     const onRestarted = (next: RoomState) => {
       setTurnStarting(false);
       setShowVictoryModal(false);
+      hasAutoHiddenPanelsRef.current = false;
+      lastCutoffTurnStartedAtRef.current = null;
+      lastOutroEndedAtRef.current = null;
       audioRef.current?.stopCelebrationMusic();
+      audioRef.current?.stopRoundIntro();
+      stopTurnSongPlayback();
       lastLoadedPresetKeyRef.current = '';
       setRoomState(next);
     };
@@ -387,6 +537,10 @@ export const HostView: React.FC<HostViewProps> = ({
     socket.on('room:state', onRoomState);
     socket.on('host:evaluate_swing', onEvaluateSwing);
     socket.on('host:play_turn_song', onPlayTurnSong);
+    socket.on('host:stop_turn_song', onStopTurnSong);
+    socket.on('host:music_control', onMusicControl);
+    socket.on('host:strike_shuffle', onStrikeShuffle);
+    socket.on('round:intro_started', onRoundIntroStarted);
     socket.on('pinata:hit_result', onHitResult);
     socket.on('game:restarted', onRestarted);
     document.addEventListener('visibilitychange', onVisibility);
@@ -396,11 +550,15 @@ export const HostView: React.FC<HostViewProps> = ({
       socket.off('room:state', onRoomState);
       socket.off('host:evaluate_swing', onEvaluateSwing);
       socket.off('host:play_turn_song', onPlayTurnSong);
+      socket.off('host:stop_turn_song', onStopTurnSong);
+      socket.off('host:music_control', onMusicControl);
+      socket.off('host:strike_shuffle', onStrikeShuffle);
+      socket.off('round:intro_started', onRoundIntroStarted);
       socket.off('pinata:hit_result', onHitResult);
       socket.off('game:restarted', onRestarted);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [normalizedCode, matchesInitial, pushCallout]);
+  }, [normalizedCode, matchesInitial, pushCallout, startTurnSongPlayback, stopTurnSongPlayback]);
 
   const triggerTestSwing = useCallback(() => {
     const current = roomStateRef.current;
@@ -444,12 +602,21 @@ export const HostView: React.FC<HostViewProps> = ({
     };
   }, [pinataPickerOpen]);
 
+  // Open the piñata dropdown scrolled directly to the currently selected piñata
+  useLayoutEffect(() => {
+    if (!pinataPickerOpen) return;
+    selectedPresetBtnRef.current?.scrollIntoView({ block: 'center', behavior: 'auto' });
+  }, [pinataPickerOpen]);
+
   // Spacebar shortcut to test hitting the piñata directly on desktop
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'Space' &&
         !galleryOpen &&
+        !helpOpen &&
+        !remoteQrOpen &&
+        !closeConfirmOpen &&
         !pinataPickerOpen &&
         document.activeElement?.tagName !== 'INPUT'
       ) {
@@ -459,7 +626,7 @@ export const HostView: React.FC<HostViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [galleryOpen, pinataPickerOpen, triggerTestSwing]);
+  }, [galleryOpen, helpOpen, remoteQrOpen, closeConfirmOpen, pinataPickerOpen, triggerTestSwing]);
 
   const handleUpdateConfig = (patch: Partial<PinataConfig>) => {
     if (!roomState) return;
@@ -475,15 +642,28 @@ export const HostView: React.FC<HostViewProps> = ({
 
   const currentPresetIndex = findPresetIndex(roomState?.config.presetId);
   const currentPreset = PINATA_PRESETS[currentPresetIndex];
+  const isDefaultLocalTurnSong =
+    (roomState?.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
   const isTurnRunning = Boolean(roomState?.turnActive) || turnStarting;
   const showStageBadge = Boolean(
     roomState && (isTurnRunning || roomState.damageStage > 0),
   );
+  const activePlayerInfo = useMemo(
+    () => roomState?.players.find((p) => p.id === roomState.activePlayerId) ?? null,
+    [roomState?.players, roomState?.activePlayerId],
+  );
+  const currentTrackTitle = BG_PLAYLIST_TRACKS[currentTrackIndex]?.title ?? 'Música';
 
-  // Auto-close piñata dropdown when a turn starts
+  // Auto-close piñata dropdown and auto-hide QR & Strike Zone panel once on first turn start
   useEffect(() => {
     if (isTurnRunning && !prevTurnRunningRef.current) {
       setPinataPickerOpen(false);
+      if (!hasAutoHiddenPanelsRef.current) {
+        hasAutoHiddenPanelsRef.current = true;
+        setQrHidden(true);
+        setQrExpanded(false);
+        setStrikePanelHidden(true);
+      }
     }
     prevTurnRunningRef.current = isTurnRunning;
   }, [isTurnRunning]);
@@ -502,11 +682,14 @@ export const HostView: React.FC<HostViewProps> = ({
   const handleRestart = () => {
     if (!roomState) return;
     manualShuffleBeforeTurnRef.current = false;
+    hasAutoHiddenPanelsRef.current = false;
+    lastCutoffTurnStartedAtRef.current = null;
+    lastOutroEndedAtRef.current = null;
     setTurnStarting(false);
     audioRef.current?.unlock();
     audioRef.current?.stopCelebrationMusic();
-    ytPlayerRef.current?.stop();
-    setSongProgress(null);
+    audioRef.current?.stopRoundIntro();
+    stopTurnSongPlayback();
     setShowVictoryModal(false);
     getSocket().emit('game:restart', { roomCode: roomState.code });
   };
@@ -532,14 +715,16 @@ export const HostView: React.FC<HostViewProps> = ({
       audio?.stopBackgroundMusic();
       return;
     }
-    const isYoutubeTurnPlaying =
+    const isTurnSongPlaying =
       turnStarting ||
+      Boolean(roomState?.turnSongOutro) ||
       (Boolean(roomState?.turnActive) &&
         roomState?.turnEndsAt !== null &&
         roomState?.phase === 'playing');
+    const isIntroPlaying = Boolean(roomState?.roundIntroEndsAt);
     const isBroken = roomState?.phase === 'broken';
 
-    if (isYoutubeTurnPlaying || isBroken) {
+    if (isTurnSongPlaying || isIntroPlaying || isBroken) {
       audio.stopBackgroundMusic();
     } else {
       audio.startBackgroundMusic();
@@ -548,7 +733,27 @@ export const HostView: React.FC<HostViewProps> = ({
     return () => {
       // keep playing across minor state updates; cleaned up on unmount below
     };
-  }, [audioUnlocked, bgMusicPaused, turnStarting, roomState?.turnActive, roomState?.turnEndsAt, roomState?.phase]);
+  }, [
+    audioUnlocked,
+    bgMusicPaused,
+    turnStarting,
+    roomState?.turnActive,
+    roomState?.turnEndsAt,
+    roomState?.turnSongOutro,
+    roomState?.roundIntroEndsAt,
+    roomState?.phase,
+  ]);
+
+  // Sync background music state to any connected Host Remote mobile controller
+  useEffect(() => {
+    if (!roomState?.code) return;
+    getSocket().emit('host:music_state', {
+      roomCode: roomState.code,
+      paused: bgMusicPaused,
+      currentTrackIndex,
+      unlocked: audioUnlocked,
+    });
+  }, [roomState?.code, bgMusicPaused, currentTrackIndex, audioUnlocked]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -558,18 +763,24 @@ export const HostView: React.FC<HostViewProps> = ({
     return () => {
       audio.onTrackChange(null);
       audio.stopBackgroundMusic();
+      audio.stopRoundIntro();
+      audio.stopLocalTurnSong();
       audio.stopCelebrationMusic();
     };
   }, []);
 
-  const handleStartTurn = () => {
+  const handleStartRound = () => {
     if (!roomState) return;
-    setTurnStarting(true);
     audioRef.current?.unlock();
     setAudioUnlocked(true);
     audioRef.current?.stopBackgroundMusic();
-    const knownDuration = ytPlayerRef.current?.playFromStart() ?? undefined;
-    setSongProgress(knownDuration ? { currentSec: 0, durationSec: knownDuration } : null);
+    getSocket().emit('round:start', { roomCode: roomState.code });
+  };
+
+  const handleStartTurn = () => {
+    if (!roomState) return;
+    setTurnStarting(true);
+    const knownDuration = startTurnSongPlayback() ?? undefined;
     getSocket().emit('turn:start', {
       roomCode: roomState.code,
       durationSec: knownDuration,
@@ -579,25 +790,22 @@ export const HostView: React.FC<HostViewProps> = ({
   const handleEndTurn = () => {
     if (!roomState) return;
     setTurnStarting(false);
-    ytPlayerRef.current?.stop();
-    setSongProgress(null);
+    stopTurnSongPlayback();
     getSocket().emit('turn:end', { roomCode: roomState.code, advance: true });
   };
 
   const handleSelectPlayer = (playerId: string) => {
     if (!roomState) return;
     setTurnStarting(false);
-    ytPlayerRef.current?.stop();
-    setSongProgress(null);
+    stopTurnSongPlayback();
     getSocket().emit('turn:select_player', { roomCode: roomState.code, playerId });
   };
 
   const handleRemovePlayer = (playerId: string) => {
     if (!roomState) return;
-    if (roomState.activePlayerId === playerId && roomState.turnActive) {
+    if (roomState.activePlayerId === playerId && (roomState.turnActive || roomState.turnSongOutro)) {
       setTurnStarting(false);
-      ytPlayerRef.current?.stop();
-      setSongProgress(null);
+      stopTurnSongPlayback();
     }
     getSocket().emit('turn:remove_player', { roomCode: roomState.code, playerId });
   };
@@ -613,7 +821,7 @@ export const HostView: React.FC<HostViewProps> = ({
 
   const handleSongEnded = useCallback(() => {
     const current = roomStateRef.current;
-    if (!current || !current.turnActive) return;
+    if (!current || (!current.turnActive && !current.turnSongOutro)) return;
     setSongProgress(null);
     getSocket().emit('turn:end', { roomCode: current.code, advance: true });
   }, []);
@@ -628,6 +836,48 @@ export const HostView: React.FC<HostViewProps> = ({
       return;
     }
     setBgMusicPaused((v) => !v);
+  };
+
+  const handleNextBgTrack = () => {
+    audioRef.current?.setMuted(false);
+    audioRef.current?.setBgMusicMode('playlist');
+    audioRef.current?.unlock();
+    audioRef.current?.nextPlaylistTrack();
+    setBgMusicPaused(false);
+    setAudioUnlocked(true);
+  };
+
+  const openHostRemoteQr = () => {
+    if (!roomState) return;
+    setRemoteQrOpen(true);
+    setRemoteQrLoading(true);
+    setRemoteQrError(null);
+    setRemoteQrDataUrl('');
+    getSocket().emit(
+      'host:create_remote_qr',
+      { roomCode: roomState.code },
+      (ack: HostRemotePairAck) => {
+        if (!ack?.ok || !ack.pairToken) {
+          setRemoteQrLoading(false);
+          setRemoteQrError(ack?.error || 'No se pudo generar el QR de anfitrión.');
+          return;
+        }
+        const remoteUrl = `${window.location.origin}/join/${roomState.code}?hostRemote=${encodeURIComponent(ack.pairToken)}`;
+        void QRCode.toDataURL(remoteUrl, {
+          width: 340,
+          margin: 2,
+          color: { dark: '#261A16', light: '#ffffff' },
+        })
+          .then((url) => {
+            setRemoteQrDataUrl(url);
+            setRemoteQrLoading(false);
+          })
+          .catch(() => {
+            setRemoteQrLoading(false);
+            setRemoteQrError('Error al renderizar el código QR.');
+          });
+      },
+    );
   };
 
   const toggleQuality = () => {
@@ -673,8 +923,9 @@ export const HostView: React.FC<HostViewProps> = ({
     if (!roomState || closingRoom) return;
     setClosingRoom(true);
     audioRef.current?.stopBackgroundMusic();
+    audioRef.current?.stopRoundIntro();
     audioRef.current?.stopCelebrationMusic();
-    ytPlayerRef.current?.stop();
+    stopTurnSongPlayback();
     getSocket().emit('room:close', { roomCode: roomState.code }, (_ack: CloseRoomAck) => {
       removeHostSession(roomState.code);
       setClosingRoom(false);
@@ -882,6 +1133,7 @@ export const HostView: React.FC<HostViewProps> = ({
                     return (
                       <button
                         key={preset.id}
+                        ref={selected ? selectedPresetBtnRef : undefined}
                         type="button"
                         onClick={() => handleSelectPreset(preset.id)}
                         className={`relative flex flex-col items-center gap-1.5 p-2 rounded-[6px] border-[1.5px] transition ${
@@ -921,29 +1173,117 @@ export const HostView: React.FC<HostViewProps> = ({
         </div>
 
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={triggerTestSwing}
-            disabled={!roomState || roomState.phase === 'broken'}
-            title="Probar golpe desde la computadora (Barra Espaciadora)"
-            className="loteria-btn hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#FBF7EE] text-[#261A16] text-xs font-extrabold disabled:opacity-45"
-          >
-            🏏 Golpe de prueba{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/30 text-[10px] font-mono">
-              Espacio
-            </kbd>
-          </button>
-
           {roomState?.phase === 'broken' && (
             <button
               type="button"
               onClick={handleRestart}
-              className="loteria-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#2A7B4F] text-[#FBF7EE] text-xs font-extrabold uppercase tracking-wide"
+              className="loteria-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#2A7B4F] text-[#FBF7EE] hover:bg-[#389462] text-xs font-extrabold uppercase tracking-wide"
             >
               <RotateCcw className="w-4 h-4" />
               Nueva
             </button>
           )}
+
+          <div
+            role="group"
+            aria-label="Controles de música de fondo"
+            onMouseEnter={() => setMusicHovered(true)}
+            onMouseLeave={() => setMusicHovered(false)}
+            className={`loteria-btn inline-flex items-center justify-between gap-1 px-2 py-1.5 rounded-[6px] text-xs font-extrabold sm:w-[152px] min-h-[36px] overflow-hidden ${
+              !audioUnlocked
+                ? 'bg-[#E5A91A] text-[#261A16] hover:bg-[#F3C54D] animate-pulse'
+                : bgMusicPaused
+                  ? 'bg-[#FBF7EE] text-[#C82829] hover:bg-[#FCE2E2]'
+                  : 'bg-[#2A7B4F] text-[#FBF7EE] hover:bg-[#389462]'
+            }`}
+          >
+            {!audioUnlocked ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleBgMusicPaused();
+                }}
+                className="w-full inline-flex items-center justify-between gap-1.5 px-0.5 cursor-pointer"
+                title="Activar música de fondo"
+              >
+                <span className="hidden sm:inline truncate">Música</span>
+                <Volume2 className="w-4 h-4 shrink-0" />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleBgMusicPaused();
+                  }}
+                  className="group/pause flex-1 min-w-0 inline-flex items-center justify-between gap-1.5 cursor-pointer"
+                  title={`${currentTrackTitle} · Clic para ${bgMusicPaused ? 'reanudar' : 'pausar'}`}
+                  aria-label={bgMusicPaused ? 'Reanudar música de fondo' : 'Pausar música de fondo'}
+                >
+                  {!bgMusicPaused || musicHovered ? (
+                    <span className="flex-1 min-w-0 overflow-hidden text-left">
+                      <span className="animate-music-marquee text-[11px] font-extrabold leading-none">
+                        <span className="pr-4">{currentTrackTitle} ·</span>
+                        <span className="pr-4">{currentTrackTitle} ·</span>
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="hidden sm:inline truncate px-0.5">Música</span>
+                  )}
+
+                  {musicHovered ? (
+                    <span
+                      className={`p-1 rounded-[4px] shrink-0 transition-colors ${
+                        bgMusicPaused
+                          ? 'bg-[#C82829]/12 text-[#C82829] group-hover/pause:bg-[#F5B8B8] group-hover/pause:text-[#7D1415]'
+                          : 'bg-white/15 text-[#FBF7EE] group-hover/pause:bg-[#66CC94] group-hover/pause:text-[#12291C]'
+                      }`}
+                    >
+                      {bgMusicPaused ? (
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                      ) : (
+                        <Pause className="w-3.5 h-3.5 fill-current" />
+                      )}
+                    </span>
+                  ) : bgMusicPaused ? (
+                    <VolumeX className="w-4 h-4 shrink-0 mr-0.5" />
+                  ) : (
+                    <Volume2
+                      className={`w-4 h-4 shrink-0 mr-0.5 ${
+                        !isTurnRunning &&
+                        !roomState?.roundIntroEndsAt &&
+                        !roomState?.turnSongOutro &&
+                        roomState?.phase !== 'broken'
+                          ? 'animate-music-blink'
+                          : ''
+                      }`}
+                    />
+                  )}
+                </button>
+
+                {musicHovered && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleNextBgTrack();
+                    }}
+                    className={`p-1 rounded-[4px] shrink-0 transition-colors cursor-pointer ${
+                      bgMusicPaused
+                        ? 'bg-[#C82829]/12 text-[#C82829] hover:bg-[#F5B8B8] hover:text-[#7D1415]'
+                        : 'bg-white/15 text-[#FBF7EE] hover:bg-[#66CC94] hover:text-[#12291C]'
+                    }`}
+                    title="Siguiente pista"
+                    aria-label="Siguiente pista"
+                  >
+                    <SkipForward className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
 
           <button
             type="button"
@@ -953,8 +1293,8 @@ export const HostView: React.FC<HostViewProps> = ({
             }}
             className={`loteria-btn p-2 rounded-[6px] ${
               highQuality
-                ? 'bg-[#E5A91A] text-[#261A16]'
-                : 'bg-[#FBF7EE] text-[#665249]'
+                ? 'bg-[#E5A91A] text-[#261A16] hover:bg-[#F3C54D]'
+                : 'bg-[#FBF7EE] text-[#665249] hover:bg-[#F7E3A6] hover:text-[#261A16]'
             }`}
             title={
               highQuality
@@ -971,8 +1311,8 @@ export const HostView: React.FC<HostViewProps> = ({
             onClick={() => setStrikePanelHidden((v) => !v)}
             className={`loteria-btn p-2 rounded-[6px] ${
               !strikePanelHidden
-                ? 'bg-[#2A7B4F] text-[#FBF7EE]'
-                : 'bg-[#FBF7EE] text-[#261A16]'
+                ? 'bg-[#2A7B4F] text-[#FBF7EE] hover:bg-[#389462]'
+                : 'bg-[#FBF7EE] text-[#261A16] hover:bg-[#D4ECDF] hover:text-[#1F5F3D]'
             }`}
             title="Mostrar/ocultar control de puntos de golpe"
           >
@@ -984,8 +1324,8 @@ export const HostView: React.FC<HostViewProps> = ({
             onClick={() => setQrHidden((v) => !v)}
             className={`loteria-btn p-2 rounded-[6px] ${
               !qrHidden
-                ? 'bg-[#1E6FA8] text-[#FBF7EE]'
-                : 'bg-[#FBF7EE] text-[#261A16]'
+                ? 'bg-[#1E6FA8] text-[#FBF7EE] hover:bg-[#338BC7]'
+                : 'bg-[#FBF7EE] text-[#261A16] hover:bg-[#D5E9F7] hover:text-[#1E6FA8]'
             }`}
             title="Mostrar/ocultar código QR"
           >
@@ -996,35 +1336,13 @@ export const HostView: React.FC<HostViewProps> = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              toggleBgMusicPaused();
+              setHelpOpen(true);
             }}
-            className={`loteria-btn inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[6px] text-xs font-extrabold ${
-              !audioUnlocked
-                ? 'bg-[#E5A91A] text-[#261A16] animate-pulse'
-                : bgMusicPaused
-                  ? 'bg-[#FBF7EE] text-[#C82829]'
-                  : 'bg-[#2A7B4F] text-[#FBF7EE]'
-            }`}
-            title={
-              !audioUnlocked
-                ? 'Activar música de fondo'
-                : bgMusicPaused
-                  ? 'Reanudar música de fondo'
-                  : 'Pausar música de fondo'
-            }
+            className="loteria-btn p-2 rounded-[6px] bg-[#FBF7EE] text-[#1E6FA8] hover:bg-[#D5E9F7]"
+            title="Guía y cómo se juega"
+            aria-label="Guía y cómo se juega"
           >
-            {audioUnlocked && bgMusicPaused ? (
-              <VolumeX className="w-4 h-4" />
-            ) : (
-              <Volume2
-                className={`w-4 h-4 ${
-                  audioUnlocked && !bgMusicPaused && !isTurnRunning && roomState?.phase !== 'broken'
-                    ? 'animate-music-blink'
-                    : ''
-                }`}
-              />
-            )}
-            <span className="hidden sm:inline">Música</span>
+            <HelpCircle className="w-4 h-4" />
           </button>
 
           <button
@@ -1033,7 +1351,7 @@ export const HostView: React.FC<HostViewProps> = ({
               e.stopPropagation();
               setGalleryOpen(true);
             }}
-            className="loteria-btn p-2 rounded-[6px] bg-[#D91E63] text-[#FBF7EE]"
+            className="loteria-btn p-2 rounded-[6px] bg-[#D91E63] text-[#FBF7EE] hover:bg-[#EB4783]"
             title="Reglas y ajustes"
             aria-label="Reglas y ajustes"
           >
@@ -1046,7 +1364,7 @@ export const HostView: React.FC<HostViewProps> = ({
               e.stopPropagation();
               setCloseConfirmOpen(true);
             }}
-            className="loteria-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#FBF7EE] text-[#C82829] text-xs font-extrabold"
+            className="loteria-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#FBF7EE] text-[#C82829] hover:bg-[#FCE2E2] text-xs font-extrabold"
             title="Cerrar sala y borrar la sesión"
           >
             <LogOut className="w-4 h-4" />
@@ -1083,12 +1401,24 @@ export const HostView: React.FC<HostViewProps> = ({
         })}
       </div>
 
-      {/* YouTube Turn Song Player ("¡Dale, dale, dale!") */}
-      {roomState && (
+      {/* Floating Round Intro Banner ("¡Listos! Vamos a comenzar!" + 5->0 countdown) */}
+      {roomState && roomState.roundIntroEndsAt !== null && (
+        <RoundIntroBanner
+          roundIntroEndsAt={roomState.roundIntroEndsAt}
+          firstPlayerName={activePlayerInfo?.name ?? null}
+          firstPlayerColor={activePlayerInfo?.color ?? null}
+        />
+      )}
+
+      {/* Custom YouTube Turn Song Player (mounted only when host selects a custom YouTube URL) */}
+      {roomState && !isDefaultLocalTurnSong && (
         <YouTubeSongPlayer
           ref={ytPlayerRef}
           videoId={roomState.config.turnYoutubeVideoId}
-          active={roomState.turnActive && roomState.turnEndsAt !== null && roomState.phase === 'playing'}
+          active={
+            roomState.phase === 'playing' &&
+            ((roomState.turnActive && roomState.turnEndsAt !== null) || roomState.turnSongOutro)
+          }
           muted={false}
           onDurationKnown={handleSongDurationKnown}
           onProgress={(currentSec, durationSec) => setSongProgress({ currentSec, durationSec })}
@@ -1101,6 +1431,7 @@ export const HostView: React.FC<HostViewProps> = ({
         <TurnOverlay
           roomState={roomState}
           songProgress={songProgress}
+          onStartRound={handleStartRound}
           onStartTurn={handleStartTurn}
           onEndTurn={handleEndTurn}
           onSelectPlayer={handleSelectPlayer}
@@ -1132,14 +1463,26 @@ export const HostView: React.FC<HostViewProps> = ({
                 <Link2 className="w-3 h-3 shrink-0" />
                 La Sala
               </span>
-              <button
-                type="button"
-                onClick={() => setQrExpanded(true)}
-                className="p-1 rounded hover:bg-[#EFE4CC] text-[#261A16] shrink-0 transition"
-                title="Agrandar QR"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQrExpanded(true)}
+                  className="p-1 rounded hover:bg-[#EFE4CC] text-[#261A16] shrink-0 transition"
+                  title="Agrandar QR"
+                  aria-label="Agrandar QR"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrHidden(true)}
+                  className="p-1 rounded hover:bg-[#EFE4CC] text-[#261A16] shrink-0 transition"
+                  title="Ocultar código QR"
+                  aria-label="Ocultar código QR"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             {qrDataUrl && (
@@ -1195,6 +1538,19 @@ export const HostView: React.FC<HostViewProps> = ({
                 </button>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openHostRemoteQr();
+              }}
+              className="loteria-btn w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wide"
+              title="Generar QR privado para controlar la sala desde tu celular"
+            >
+              <Smartphone className="w-3 h-3 text-[#D91E63]" />
+              Control anfitrión (celular)
+            </button>
           </div>
             </aside>
           )}
@@ -1283,6 +1639,83 @@ export const HostView: React.FC<HostViewProps> = ({
         </div>
       )}
 
+      {/* Private Single-Use Host Remote QR Modal (Option B) */}
+      {roomState && remoteQrOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#261A16]/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setRemoteQrOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm loteria-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="loteria-card-inner border-[#D91E63] p-5 text-center space-y-3.5 relative">
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-left">
+                  <span className="kermes-stamp inline-flex items-center gap-1 px-2 py-0.5 bg-[#D91E63] text-[#FBF7EE] text-[9px] font-extrabold uppercase tracking-wider mb-1">
+                    <Smartphone className="w-3 h-3" />
+                    Solo anfitrión
+                  </span>
+                  <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
+                    Control remoto en celular
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRemoteQrOpen(false)}
+                  className="p-1.5 rounded-[4px] bg-[#EFE4CC] hover:bg-[#E5A91A] border border-[#261A16] text-[#261A16] shrink-0 transition"
+                  aria-label="Cerrar QR de anfitrión"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[11px] text-[#665249] leading-relaxed text-left">
+                Escanea este QR <strong className="text-[#261A16]">privado (un solo uso)</strong>{' '}
+                para controlar la fila, piñata, música y ajustes desde tu celular, e incluso
+                registrarte como jugador. <strong className="text-[#C82829]">No lo compartas con los invitados.</strong>
+              </p>
+
+              {remoteQrLoading ? (
+                <div className="h-56 rounded-[6px] border-2 border-dashed border-[#261A16]/35 bg-[#F6ECD6] flex items-center justify-center text-xs font-bold text-[#665249]">
+                  Generando QR privado...
+                </div>
+              ) : remoteQrError ? (
+                <div className="rounded-[6px] border-2 border-[#C82829] bg-[#C82829]/12 p-4 text-xs font-bold text-[#9B1C1C]">
+                  {remoteQrError}
+                </div>
+              ) : remoteQrDataUrl ? (
+                <div className="bg-white rounded-[6px] border-2 border-[#261A16] p-3">
+                  <img
+                    src={remoteQrDataUrl}
+                    alt="QR privado de control remoto del anfitrión"
+                    className="w-full h-auto"
+                  />
+                </div>
+              ) : null}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={openHostRemoteQr}
+                  disabled={remoteQrLoading}
+                  className="loteria-btn flex-1 py-2 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-xs font-extrabold uppercase disabled:opacity-50"
+                >
+                  Generar nuevo QR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRemoteQrOpen(false)}
+                  className="loteria-btn px-4 py-2 rounded-[4px] bg-[#D91E63] text-[#FBF7EE] text-xs font-extrabold uppercase"
+                >
+                  Listo
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Close Room Confirmation Modal */}
       {closeConfirmOpen && roomState && (
         <div
@@ -1351,6 +1784,7 @@ export const HostView: React.FC<HostViewProps> = ({
               setAudioUnlocked(true);
             }
           }}
+          onOpenRemoteQr={openHostRemoteQr}
         />
       )}
 
@@ -1366,6 +1800,9 @@ export const HostView: React.FC<HostViewProps> = ({
           }}
         />
       )}
+
+      {/* Floating Help Guide Modal (Host) */}
+      {helpOpen && <HelpGuideModal audience="host" onClose={() => setHelpOpen(false)} />}
     </div>
   );
 };

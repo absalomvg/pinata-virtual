@@ -11,6 +11,11 @@ import {
   type CloseRoomAck,
   type CreateRoomAck,
   type CreateRoomPayload,
+  type HostMusicControlPayload,
+  type HostMusicStatePayload,
+  type HostRemoteAuthAck,
+  type HostRemoteAuthPayload,
+  type HostRemotePairAck,
   type HostSwingEvaluation,
   type JoinPlayerAck,
   type JoinPlayerPayload,
@@ -187,8 +192,81 @@ io.on('connection', (socket) => {
   });
 
   socket.on('pinata:update_config', (payload: { roomCode: string; patch: Partial<PinataConfig> }) => {
-    if (!rooms.isHost(payload.roomCode, socket.id)) return;
+    if (!rooms.isHostOrRemote(payload.roomCode, socket.id)) return;
     const state = rooms.updateConfig(payload.roomCode, payload.patch);
+    if (state) {
+      io.to(state.code).emit('room:state', state);
+    }
+  });
+
+  socket.on('host:create_remote_qr', (payload: { roomCode: string }, ack?: (res: HostRemotePairAck) => void) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!rooms.isHost(code, socket.id)) {
+      ack?.({ ok: false, error: 'Solo el anfitrión principal puede generar este QR.' });
+      return;
+    }
+    ack?.(rooms.createHostRemotePairToken(code));
+  });
+
+  socket.on('host:auth_remote', (payload: HostRemoteAuthPayload, ack?: (res: HostRemoteAuthAck) => void) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    const res = rooms.authenticateHostRemote(code, socket.id, {
+      pairToken: payload?.pairToken,
+      remoteToken: payload?.remoteToken,
+    });
+    if (!res.ok || !res.state) {
+      ack?.(res);
+      return;
+    }
+    socket.join(res.state.code);
+    ack?.(res);
+  });
+
+  socket.on('host:music_control', (payload: HostMusicControlPayload) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!code || !rooms.isHostOrRemote(code, socket.id)) return;
+    const hostId = rooms.getHostSocketId(code);
+    if (hostId) {
+      io.to(hostId).emit('host:music_control', payload);
+    }
+  });
+
+  socket.on('host:music_state', (payload: HostMusicStatePayload) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!code || !rooms.isHost(code, socket.id)) return;
+    const next = rooms.updateMusicState(code, payload);
+    if (!next) return;
+    for (const remoteId of rooms.getHostRemoteSocketIds(code)) {
+      io.to(remoteId).emit('host:music_state', next);
+    }
+  });
+
+  socket.on('host:strike_shuffle', (payload: { roomCode: string }) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!code || !rooms.isHostOrRemote(code, socket.id)) return;
+    const hostId = rooms.getHostSocketId(code);
+    if (hostId) {
+      io.to(hostId).emit('host:strike_shuffle', { roomCode: code });
+    }
+  });
+
+  socket.on('round:start', (payload: { roomCode: string }) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!code || !rooms.isHostOrRemote(code, socket.id)) return;
+    const state = rooms.startRoundIntro(code);
+    if (state && state.roundIntroEndsAt !== null) {
+      io.to(state.code).emit('room:state', state);
+      io.to(state.code).emit('round:intro_started', {
+        roomCode: state.code,
+        endsAt: state.roundIntroEndsAt,
+      });
+    }
+  });
+
+  socket.on('turn:cutoff', (payload: { roomCode: string; remainingSongSec?: number }) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!code || !rooms.isHost(code, socket.id)) return;
+    const state = rooms.cutoffTurnForSongOutro(code, payload?.remainingSongSec);
     if (state) {
       io.to(state.code).emit('room:state', state);
     }
@@ -243,18 +321,16 @@ io.on('connection', (socket) => {
   socket.on('turn:start', (payload: { roomCode: string; durationSec?: number; fromMobile?: boolean }) => {
     const code = normalizeRoomCode(payload.roomCode);
     const allowed =
-      rooms.isHost(code, socket.id) ||
+      rooms.isHostOrRemote(code, socket.id) ||
       (Boolean(payload.fromMobile) && rooms.isActivePlayerSocket(code, socket.id));
     if (!allowed) return;
 
     const state = rooms.startTurn(code, payload.durationSec);
     if (state) {
       io.to(state.code).emit('room:state', state);
-      if (payload.fromMobile) {
-        const hostId = rooms.getHostSocketId(state.code);
-        if (hostId) {
-          io.to(hostId).emit('host:play_turn_song', { roomCode: state.code });
-        }
+      const hostId = rooms.getHostSocketId(state.code);
+      if (hostId && socket.id !== hostId) {
+        io.to(hostId).emit('host:play_turn_song', { roomCode: state.code });
       }
     }
   });
@@ -263,11 +339,13 @@ io.on('connection', (socket) => {
     const code = normalizeRoomCode(payload.roomCode);
     const allowed =
       rooms.isPlayerSocket(code, payload.playerId, socket.id) ||
-      rooms.isHost(code, socket.id);
+      rooms.isHostOrRemote(code, socket.id);
     if (!allowed) return;
 
     const state = rooms.removePlayer(code, payload.playerId);
-    socket.leave(code);
+    if (!rooms.isHostRemote(code, socket.id)) {
+      socket.leave(code);
+    }
     if (state) {
       io.to(state.code).emit('room:state', state);
     }
@@ -282,41 +360,61 @@ io.on('connection', (socket) => {
   });
 
   socket.on('turn:end', (payload: { roomCode: string; advance?: boolean }) => {
-    if (!rooms.isHost(payload.roomCode, socket.id)) return;
-    const state = rooms.endTurn(payload.roomCode, { advance: payload.advance });
+    const code = normalizeRoomCode(payload.roomCode);
+    if (!rooms.isHostOrRemote(code, socket.id)) return;
+    const state = rooms.endTurn(code, { advance: payload.advance });
     if (state) {
       io.to(state.code).emit('room:state', state);
+      const hostId = rooms.getHostSocketId(state.code);
+      if (hostId && socket.id !== hostId) {
+        io.to(hostId).emit('host:stop_turn_song', { roomCode: state.code });
+      }
     }
   });
 
   socket.on('turn:select_player', (payload: { roomCode: string; playerId: string }) => {
-    if (!rooms.isHost(payload.roomCode, socket.id)) return;
-    const state = rooms.selectPlayer(payload.roomCode, payload.playerId);
+    const code = normalizeRoomCode(payload.roomCode);
+    if (!rooms.isHostOrRemote(code, socket.id)) return;
+    const state = rooms.selectPlayer(code, payload.playerId);
     if (state) {
       io.to(state.code).emit('room:state', state);
+      const hostId = rooms.getHostSocketId(state.code);
+      if (hostId && socket.id !== hostId) {
+        io.to(hostId).emit('host:stop_turn_song', { roomCode: state.code });
+      }
     }
   });
 
   socket.on('turn:remove_player', (payload: { roomCode: string; playerId: string }) => {
-    if (!rooms.isHost(payload.roomCode, socket.id)) return;
-    const state = rooms.removePlayer(payload.roomCode, payload.playerId);
+    const code = normalizeRoomCode(payload.roomCode);
+    if (!rooms.isHostOrRemote(code, socket.id)) return;
+    const state = rooms.removePlayer(code, payload.playerId);
     if (state) {
       io.to(state.code).emit('room:state', state);
+      const hostId = rooms.getHostSocketId(state.code);
+      if (hostId && socket.id !== hostId) {
+        io.to(hostId).emit('host:stop_turn_song', { roomCode: state.code });
+      }
     }
   });
 
   socket.on('turn:next', (payload: { roomCode: string }) => {
     const code = normalizeRoomCode(payload.roomCode);
-    if (!rooms.isHost(code, socket.id) && !rooms.isActivePlayerSocket(code, socket.id)) return;
+    if (!rooms.isHostOrRemote(code, socket.id) && !rooms.isActivePlayerSocket(code, socket.id)) return;
     const state = rooms.advanceTurn(code);
     if (state) {
       io.to(state.code).emit('room:state', state);
+      const hostId = rooms.getHostSocketId(state.code);
+      if (hostId && socket.id !== hostId) {
+        io.to(hostId).emit('host:stop_turn_song', { roomCode: state.code });
+      }
     }
   });
 
   socket.on('game:restart', (payload: { roomCode: string; configPatch?: Partial<PinataConfig> }) => {
-    if (!rooms.isHost(payload.roomCode, socket.id)) return;
-    const state = rooms.restartRound(payload.roomCode, payload.configPatch);
+    const code = normalizeRoomCode(payload.roomCode);
+    if (!rooms.isHostOrRemote(code, socket.id)) return;
+    const state = rooms.restartRound(code, payload.configPatch);
     if (state) {
       io.to(state.code).emit('game:restarted', state);
       io.to(state.code).emit('room:state', state);
@@ -331,13 +429,19 @@ io.on('connection', (socket) => {
   });
 });
 
-// Turn timer ticker (1 Hz)
+// Round intro & turn timer ticker (4 Hz for crisp 5->0 auto-start and 19s/24s fallbacks)
 setInterval(() => {
   const updates = rooms.tickTimers();
-  for (const { code, state } of updates) {
+  for (const { code, state, playTurnSong, stopTurnSong } of updates) {
     io.to(code).emit('room:state', state);
+    const hostId = rooms.getHostSocketId(code);
+    if (hostId && playTurnSong) {
+      io.to(hostId).emit('host:play_turn_song', { roomCode: code });
+    } else if (hostId && stopTurnSong) {
+      io.to(hostId).emit('host:stop_turn_song', { roomCode: code });
+    }
   }
-}, 1000);
+}, 250);
 
 // Periodic cleanup of old rooms (every 15 min)
 setInterval(() => {

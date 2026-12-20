@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { FastForward, Infinity as InfinityIcon, Music2, Play, Square, UserMinus, Users } from 'lucide-react';
-import type { RoomState } from '../../../shared/types';
+import {
+  DEFAULT_TURN_CUTOFF_SEC,
+  DEFAULT_TURN_SONG_END_SEC,
+  DEFAULT_YOUTUBE_VIDEO_ID,
+  type RoomState,
+} from '../../../shared/types';
 
 interface TurnOverlayProps {
   roomState: RoomState;
   songProgress: { currentSec: number; durationSec: number } | null;
+  onStartRound: () => void;
   onStartTurn: () => void;
   onEndTurn: () => void;
   onSelectPlayer: (playerId: string) => void;
@@ -22,6 +28,7 @@ function formatTime(sec: number): string {
 export const TurnOverlay: React.FC<TurnOverlayProps> = ({
   roomState,
   songProgress,
+  onStartRound,
   onStartTurn,
   onEndTurn,
   onSelectPlayer,
@@ -31,10 +38,10 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!roomState.turnActive) return;
+    if (!roomState.turnActive && !roomState.turnSongOutro) return;
     const id = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, [roomState.turnActive]);
+  }, [roomState.turnActive, roomState.turnSongOutro]);
 
   if (roomState.phase === 'broken') {
     return null;
@@ -44,7 +51,13 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
   const connectedPlayers = allPlayers.filter((p) => p.connected);
   const activePlayer = connectedPlayers.find((p) => p.id === roomState.activePlayerId) ?? null;
 
-  const durationSec = songProgress?.durationSec || roomState.turnDurationSec || roomState.config.turnSeconds;
+  const isDefaultLocalSong =
+    (roomState.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
+  const isIntroRunning = roomState.roundIntroEndsAt !== null;
+  const isOutroRunning = roomState.turnSongOutro;
+  const durationSec = isDefaultLocalSong
+    ? DEFAULT_TURN_CUTOFF_SEC
+    : songProgress?.durationSec || roomState.turnDurationSec || roomState.config.turnSeconds;
   const elapsedSec = songProgress
     ? songProgress.currentSec
     : roomState.turnStartedAt
@@ -52,6 +65,20 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
       : 0;
   const remainingSec = Math.max(0, Math.ceil(durationSec - elapsedSec));
   const pct = durationSec > 0 ? Math.max(0, Math.min(100, (elapsedSec / durationSec) * 100)) : 0;
+  const outroSecLeft = isOutroRunning
+    ? Math.max(0, Math.ceil((roomState.turnSongOutroEndsAt ? roomState.turnSongOutroEndsAt - now : 0) / 1000))
+    : 0;
+  const outroPct = isOutroRunning && isDefaultLocalSong
+    ? Math.max(
+        0,
+        Math.min(
+          100,
+          (((songProgress?.currentSec ?? DEFAULT_TURN_CUTOFF_SEC) - DEFAULT_TURN_CUTOFF_SEC) /
+            Math.max(1, DEFAULT_TURN_SONG_END_SEC - DEFAULT_TURN_CUTOFF_SEC)) *
+            100,
+        ),
+      )
+    : 100;
 
   return (
     <div className="fixed bottom-5 left-5 z-20 w-[calc(100vw-2.5rem)] max-w-sm pointer-events-auto">
@@ -178,22 +205,79 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
                       Turno de <strong className="text-[#261A16]">{activePlayer.name}</strong>
                     </span>
                     <span className="font-mono font-bold text-[#261A16] shrink-0">
-                      {formatTime(elapsedSec)} / {formatTime(durationSec)}
+                      {formatTime(Math.min(elapsedSec, durationSec))} / {formatTime(durationSec)}
                     </span>
                   </div>
                   <div className="w-full h-2.5 rounded-[3px] bg-[#EFE4CC] overflow-hidden border-[1.5px] border-[#261A16]">
                     <div
-                      className="h-full bg-[#C82829] transition-all duration-200 border-r-[1.5px] border-[#261A16]"
+                      className="h-full bg-[#C82829] transition-all duration-150 border-r-[1.5px] border-[#261A16]"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
                 </div>
               )}
 
-              {/* Primary Start / Stop Turn Button */}
+              {/* Song outro progress bar (19s -> 24s) */}
+              {isOutroRunning && activePlayer && (
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#7A3F00]">
+                    <span className="font-extrabold truncate">
+                      ¡Tiempo! Terminando pista...
+                    </span>
+                    <span className="font-mono font-bold text-[#261A16] shrink-0">
+                      {outroSecLeft}s
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-[3px] bg-[#EFE4CC] overflow-hidden border-[1.5px] border-[#261A16]">
+                    <div
+                      className="h-full bg-[#E5A91A] transition-all duration-150 border-r-[1.5px] border-[#261A16]"
+                      style={{ width: `${outroPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Primary Start Round / Start Turn / Outro / Stop Turn Button */}
               {activePlayer && !roomState.config.continuousMode && (
                 <div className="flex items-center gap-2 pt-0.5">
-                  {!roomState.turnActive ? (
+                  {isIntroRunning ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="loteria-btn flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-[4px] font-extrabold text-xs uppercase tracking-wider bg-[#E5A91A] text-[#261A16] opacity-90 cursor-wait"
+                    >
+                      <Music2 className="w-3.5 h-3.5 animate-bounce" />
+                      ¡Iniciando ronda!
+                    </button>
+                  ) : !roomState.roundStarted ? (
+                    <button
+                      type="button"
+                      onClick={onStartRound}
+                      className="loteria-btn flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-[4px] font-extrabold text-xs uppercase tracking-wider bg-[#2A7B4F] text-[#FBF7EE]"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      Iniciar ronda
+                    </button>
+                  ) : isOutroRunning ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled
+                        className="loteria-btn flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-[4px] font-extrabold text-xs uppercase tracking-wide bg-[#E5A91A]/80 text-[#261A16] cursor-wait"
+                      >
+                        <Music2 className="w-3.5 h-3.5 animate-pulse" />
+                        ¡Tiempo! Terminando canción...
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onEndTurn}
+                        title="Pasar turno ahora"
+                        className="loteria-btn p-2 rounded-[4px] bg-[#F6ECD6] text-[#261A16]"
+                      >
+                        <FastForward className="w-4 h-4" />
+                      </button>
+                    </>
+                  ) : !roomState.turnActive ? (
                     <button
                       type="button"
                       onClick={onStartTurn}
@@ -213,7 +297,7 @@ export const TurnOverlay: React.FC<TurnOverlayProps> = ({
                     </button>
                   )}
 
-                  {!roomState.turnActive && connectedPlayers.length > 1 && (
+                  {!roomState.turnActive && !isIntroRunning && !isOutroRunning && connectedPlayers.length > 1 && (
                     <button
                       type="button"
                       onClick={onEndTurn}

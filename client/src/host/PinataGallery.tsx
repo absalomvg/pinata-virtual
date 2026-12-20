@@ -5,6 +5,7 @@ import {
   Pencil,
   RotateCcw,
   Settings,
+  Smartphone,
   Target,
   Users,
   Volume2,
@@ -32,6 +33,7 @@ interface PinataGalleryProps {
   onToggleBgMusicPaused: () => void;
   currentTrackIndex: number;
   onSelectPlaylistTrack: (index: number) => void;
+  onOpenRemoteQr?: () => void;
 }
 
 export const PinataGallery: React.FC<PinataGalleryProps> = ({
@@ -42,6 +44,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   onToggleBgMusicPaused,
   currentTrackIndex,
   onSelectPlaylistTrack,
+  onOpenRemoteQr,
 }) => {
   const previewAudioRef = useRef<MobileFeedbackEngine | null>(null);
   if (!previewAudioRef.current) {
@@ -50,6 +53,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   }
 
   const currentVideoId = config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID;
+  const isDefaultLocalTurnSong = currentVideoId === DEFAULT_YOUTUBE_VIDEO_ID;
   const [songMetaMap, setSongMetaMap] = useState<
     Record<string, { title: string; author: string; thumbnailUrl: string }>
   >({});
@@ -95,12 +99,13 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   };
 
   useEffect(() => {
+    if (isDefaultLocalTurnSong) return;
     fetchYoutubeMeta(currentVideoId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentVideoId]);
+  }, [currentVideoId, isDefaultLocalTurnSong]);
 
   useEffect(() => {
-    if (!songEditorOpen || !draftVideoId || songMetaMap[draftVideoId]) return;
+    if (!songEditorOpen || !draftVideoId || draftVideoId === DEFAULT_YOUTUBE_VIDEO_ID || songMetaMap[draftVideoId]) return;
     const timer = window.setTimeout(() => {
       fetchYoutubeMeta(draftVideoId);
     }, 250);
@@ -135,17 +140,44 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
       <div className="w-full max-w-2xl max-h-[92dvh] loteria-card flex flex-col">
         <div className="loteria-card-inner border-[#D91E63] p-4 sm:p-5 overflow-y-auto overflow-x-hidden space-y-4">
           {/* Clean Settings Header */}
-          <div className="flex items-center gap-2.5 border-b-2 border-[#261A16] pb-3">
-            <div className="w-9 h-9 rounded-[5px] bg-[#261A16] text-[#FBF7EE] flex items-center justify-center shrink-0">
-              <Settings className="w-4 h-4" />
+          <div className="flex items-center justify-between gap-2.5 border-b-2 border-[#261A16] pb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-[5px] bg-[#261A16] text-[#FBF7EE] flex items-center justify-center shrink-0">
+                <Settings className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
+                  Reglas y ajustes
+                </h3>
+                <p className="text-[11px] text-[#665249]">
+                  Dificultad, turnos, sonidos y canción por turno
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
-                Reglas y ajustes
-              </h3>
-              <p className="text-[11px] text-[#665249]">
-                Dificultad, turnos, sonidos y canción de YouTube
-              </p>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenRemoteQr && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenRemoteQr();
+                  }}
+                  className="loteria-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-[5px] bg-[#1E6FA8] text-[#FBF7EE] text-[11px] font-extrabold uppercase tracking-wide shrink-0"
+                  title="Abrir QR privado para controlar la sala desde tu celular"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Control celular</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="loteria-btn p-2 rounded-[5px] bg-[#F6ECD6] text-[#261A16] shrink-0"
+                title="Cerrar ajustes"
+                aria-label="Cerrar ajustes"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
@@ -482,24 +514,37 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                 {/* Nested Current Turn Song Summary Card */}
                 <div className="rounded-[6px] bg-[#FBF7EE] border-[1.5px] border-[#261A16] p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 min-w-0">
                   <div className="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                    <div className="w-12 h-9 sm:w-16 sm:h-12 rounded-[4px] border-[1.5px] border-[#261A16] overflow-hidden bg-[#1C1412] shrink-0">
-                      <img
-                        src={currentThumb}
-                        alt={currentSongMeta?.title || 'Canción actual de YouTube'}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
+                    {isDefaultLocalTurnSong ? (
+                      <div className="w-12 h-9 sm:w-16 sm:h-12 rounded-[4px] border-[1.5px] border-[#261A16] bg-[#E5A91A] text-[#261A16] flex items-center justify-center shrink-0">
+                        <Music2 className="w-5 h-5" />
+                      </div>
+                    ) : (
+                      <div className="w-12 h-9 sm:w-16 sm:h-12 rounded-[4px] border-[1.5px] border-[#261A16] overflow-hidden bg-[#1C1412] shrink-0">
+                        <img
+                          src={currentThumb}
+                          alt={currentSongMeta?.title || 'Canción actual de YouTube'}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#C82829] flex items-center gap-1 min-w-0">
                         <Music2 className="w-3 h-3 shrink-0" />
-                        <span className="truncate">Canción de cada turno · YouTube</span>
+                        <span className="truncate">
+                          {isDefaultLocalTurnSong
+                            ? 'Canción de cada turno · Pista local'
+                            : 'Canción de cada turno · YouTube'}
+                        </span>
                       </div>
                       <div className="text-sm font-extrabold text-[#261A16] truncate mt-0.5">
-                        {currentSongMeta?.title || 'Canción de YouTube'}
+                        {isDefaultLocalTurnSong
+                          ? '¡Dale, dale, dale! (Clásica)'
+                          : currentSongMeta?.title || 'Canción de YouTube'}
                       </div>
                       <div className="text-[11px] text-[#665249] truncate">
-                        {currentSongMeta?.author ? `${currentSongMeta.author} · ` : ''}
-                        El turno dura lo que dura este video
+                        {isDefaultLocalTurnSong
+                          ? '0:19 tiempo de golpe · 0:24 cierre de pista'
+                          : `${currentSongMeta?.author ? `${currentSongMeta.author} · ` : ''}El turno dura lo que dura este video`}
                       </div>
                     </div>
                   </div>
@@ -510,20 +555,13 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     className="loteria-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-xs font-extrabold uppercase shrink-0"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    Editar
+                    {isDefaultLocalTurnSong ? 'Cambiar' : 'Editar'}
                   </button>
                 </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="loteria-btn px-5 py-2.5 rounded-[4px] bg-[#F6ECD6] text-[#261A16] font-extrabold text-sm uppercase tracking-wider"
-            >
-              Regresar
-            </button>
+          <div className="flex items-center justify-end pt-1">
             <button
               type="button"
               onClick={onClose}

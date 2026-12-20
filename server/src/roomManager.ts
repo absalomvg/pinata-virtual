@@ -1,11 +1,19 @@
 import crypto from 'node:crypto';
 import {
   DEFAULT_PINATA_CONFIG,
+  DEFAULT_TURN_CUTOFF_SEC,
+  DEFAULT_TURN_SONG_END_SEC,
+  DEFAULT_YOUTUBE_VIDEO_ID,
+  ROUND_INTRO_DURATION_MS,
   normalizeRoomCode,
   type CheckRoomAck,
   type DurabilityPreset,
   type HitOutcome,
   type HitResultPayload,
+  type HostMusicStatePayload,
+  type HostRemoteAuthAck,
+  type HostRemoteAuthPayload,
+  type HostRemotePairAck,
   type HostSwingEvaluation,
   type PinataConfig,
   type PlayerInfo,
@@ -34,11 +42,19 @@ interface RoomInternal {
   title: string;
   hostSocketId: string;
   hostToken: string;
+  hostRemoteSockets: Set<string>;
+  hostRemoteToken: string;
+  pendingRemotePairToken: { token: string; expiresAt: number } | null;
+  musicState: { paused: boolean; currentTrackIndex: number; unlocked: boolean };
   phase: 'lobby' | 'playing' | 'broken';
   config: PinataConfig;
   players: PlayerInternal[];
   activePlayerIndex: number;
   turnActive: boolean;
+  roundStarted: boolean;
+  roundIntroEndsAt: number | null;
+  turnSongOutro: boolean;
+  turnSongOutroEndsAt: number | null;
   turnStartedAt: number | null;
   turnDurationSec: number | null;
   swingsLeftInTurn: number;
@@ -114,6 +130,7 @@ export class RoomManager {
     const code = this.generateCode();
     const title = (options?.title ?? '').trim().slice(0, 40);
     const hostToken = crypto.randomBytes(16).toString('hex');
+    const hostRemoteToken = crypto.randomBytes(16).toString('hex');
     const config: PinataConfig = { ...DEFAULT_PINATA_CONFIG, ...options?.config };
     const maxHp = rollDurabilityHp(config.durability, this.rng);
     const room: RoomInternal = {
@@ -121,11 +138,19 @@ export class RoomManager {
       title,
       hostSocketId,
       hostToken,
+      hostRemoteSockets: new Set(),
+      hostRemoteToken,
+      pendingRemotePairToken: null,
+      musicState: { paused: false, currentTrackIndex: 0, unlocked: false },
       phase: 'lobby',
       config,
       players: [],
       activePlayerIndex: 0,
       turnActive: false,
+      roundStarted: false,
+      roundIntroEndsAt: null,
+      turnSongOutro: false,
+      turnSongOutroEndsAt: null,
       turnStartedAt: null,
       turnDurationSec: null,
       swingsLeftInTurn: config.swingsPerTurn,
@@ -166,6 +191,110 @@ export class RoomManager {
   isHost(rawCode: string, socketId: string): boolean {
     const room = this.rooms.get(normalizeRoomCode(rawCode));
     return Boolean(room && room.hostSocketId === socketId);
+  }
+
+  isHostRemote(rawCode: string, socketId: string): boolean {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    return Boolean(room && room.hostRemoteSockets.has(socketId));
+  }
+
+  isHostOrRemote(rawCode: string, socketId: string): boolean {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    return Boolean(room && (room.hostSocketId === socketId || room.hostRemoteSockets.has(socketId)));
+  }
+
+  getHostRemoteSocketIds(rawCode: string): string[] {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    return room ? Array.from(room.hostRemoteSockets) : [];
+  }
+
+  createHostRemotePairToken(rawCode: string, now: number = Date.now()): HostRemotePairAck {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) {
+      return { ok: false, error: 'Sala no encontrada.' };
+    }
+    const token = crypto.randomBytes(16).toString('hex');
+    const expiresAt = now + 180_000;
+    room.pendingRemotePairToken = { token, expiresAt };
+    room.lastActivityAt = now;
+    return { ok: true, pairToken: token, expiresAt };
+  }
+
+  authenticateHostRemote(
+    rawCode: string,
+    socketId: string,
+    payload: Pick<HostRemoteAuthPayload, 'pairToken' | 'remoteToken'>,
+    now: number = Date.now(),
+  ): HostRemoteAuthAck {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) {
+      return { ok: false, error: 'La sala no existe o ya se cerró.' };
+    }
+
+    const musicState: HostMusicStatePayload = {
+      roomCode: room.code,
+      ...room.musicState,
+    };
+
+    if (payload.pairToken) {
+      const pending = room.pendingRemotePairToken;
+      if (!pending || now > pending.expiresAt) {
+        room.pendingRemotePairToken = null;
+        return {
+          ok: false,
+          error: 'El QR de anfitrión expiró. Genera uno nuevo en la pantalla principal.',
+        };
+      }
+      if (!this.tokensEqual(pending.token, payload.pairToken)) {
+        return {
+          ok: false,
+          error: 'El QR de anfitrión no es válido.',
+        };
+      }
+      room.pendingRemotePairToken = null;
+      room.hostRemoteSockets.add(socketId);
+      room.lastActivityAt = now;
+      return {
+        ok: true,
+        remoteToken: room.hostRemoteToken,
+        state: this.toPublicState(room),
+        musicState,
+      };
+    }
+
+    if (payload.remoteToken && this.tokensEqual(room.hostRemoteToken, payload.remoteToken)) {
+      room.hostRemoteSockets.add(socketId);
+      room.lastActivityAt = now;
+      return {
+        ok: true,
+        remoteToken: room.hostRemoteToken,
+        state: this.toPublicState(room),
+        musicState,
+      };
+    }
+
+    return {
+      ok: false,
+      error: 'Autorización inválida. Escanea el QR de anfitrión nuevamente.',
+    };
+  }
+
+  updateMusicState(
+    rawCode: string,
+    patch: { paused?: boolean; currentTrackIndex?: number; unlocked?: boolean },
+  ): HostMusicStatePayload | null {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) return null;
+    if (typeof patch.paused === 'boolean') room.musicState.paused = patch.paused;
+    if (typeof patch.currentTrackIndex === 'number' && Number.isFinite(patch.currentTrackIndex)) {
+      room.musicState.currentTrackIndex = Math.max(0, Math.floor(patch.currentTrackIndex));
+    }
+    if (typeof patch.unlocked === 'boolean') room.musicState.unlocked = patch.unlocked;
+    room.lastActivityAt = Date.now();
+    return {
+      roomCode: room.code,
+      ...room.musicState,
+    };
   }
 
   private tokensEqual(expected: string, provided: string): boolean {
@@ -357,6 +486,7 @@ export class RoomManager {
         room.lastActivityAt = Date.now();
         return { roomCode: room.code, state: this.toPublicState(room), isHost: true };
       }
+      const wasRemote = room.hostRemoteSockets.delete(socketId);
       const idx = room.players.findIndex((p) => p.socketIds.has(socketId));
       if (idx !== -1) {
         const player = room.players[idx];
@@ -366,10 +496,17 @@ export class RoomManager {
           player.connected = false;
           if (idx === room.activePlayerIndex && room.phase === 'playing') {
             this.stopTurnInternal(room);
+            room.turnSongOutro = false;
+            room.turnSongOutroEndsAt = null;
+            room.roundIntroEndsAt = null;
             this.selectNextConnectedPlayer(room);
           }
         }
         return { roomCode: room.code, state: this.toPublicState(room), isHost: false };
+      }
+      if (wasRemote) {
+        room.lastActivityAt = Date.now();
+        return { roomCode: room.code, state: this.toPublicState(room), isHost: true };
       }
     }
     return null;
@@ -414,6 +551,43 @@ export class RoomManager {
     return this.toPublicState(room);
   }
 
+  /** Launches the 16s round intro banner & audio before auto-starting Turn 1 */
+  startRoundIntro(
+    code: string,
+    durationMs: number = ROUND_INTRO_DURATION_MS,
+    now: number = Date.now(),
+  ): RoomState | null {
+    const room = this.rooms.get(normalizeRoomCode(code));
+    if (!room || room.phase === 'broken') return null;
+    if (room.roundStarted || room.roundIntroEndsAt !== null) return null;
+
+    if (!room.players[room.activePlayerIndex]?.connected) {
+      this.selectNextConnectedPlayer(room);
+    }
+    if (!room.players[room.activePlayerIndex]?.connected) {
+      return null;
+    }
+
+    room.phase = 'playing';
+    room.turnActive = false;
+    room.turnStartedAt = null;
+    room.turnEndsAt = null;
+    room.turnSongOutro = false;
+    room.turnSongOutroEndsAt = null;
+    room.roundIntroEndsAt = now + Math.max(1000, Math.round(durationMs));
+    room.lastActivityAt = now;
+    return this.toPublicState(room);
+  }
+
+  /** Completes the active round intro and automatically starts Turn 1 */
+  completeRoundIntro(code: string, now: number = Date.now()): RoomState | null {
+    const room = this.rooms.get(normalizeRoomCode(code));
+    if (!room || room.roundIntroEndsAt === null) return null;
+    room.roundIntroEndsAt = null;
+    room.roundStarted = true;
+    return this.startTurn(room.code, undefined, now);
+  }
+
   /** Host presses the Start Turn button to launch the song & enable the active player's stick */
   startTurn(code: string, durationSec?: number, now: number = Date.now()): RoomState | null {
     const room = this.rooms.get(normalizeRoomCode(code));
@@ -428,12 +602,18 @@ export class RoomManager {
     }
 
     room.phase = 'playing';
+    room.roundStarted = true;
+    room.roundIntroEndsAt = null;
+    room.turnSongOutro = false;
+    room.turnSongOutroEndsAt = null;
     if (!room.stats.startedAt) {
       room.stats.startedAt = now;
     }
 
-    const validDuration =
-      typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 3
+    const isDefaultSong = room.config.turnYoutubeVideoId === DEFAULT_YOUTUBE_VIDEO_ID;
+    const validDuration = isDefaultSong
+      ? DEFAULT_TURN_CUTOFF_SEC
+      : typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 3
         ? Number(durationSec.toFixed(1))
         : room.config.turnSeconds;
 
@@ -453,18 +633,39 @@ export class RoomManager {
     if (!room || !room.turnActive || !room.turnStartedAt) return null;
     if (!Number.isFinite(durationSec) || durationSec <= 3) return null;
 
-    const cleanDur = Number(durationSec.toFixed(1));
+    const isDefaultSong = room.config.turnYoutubeVideoId === DEFAULT_YOUTUBE_VIDEO_ID;
+    const rawDur = Number(durationSec.toFixed(1));
+    const cleanDur = isDefaultSong ? Math.min(rawDur, DEFAULT_TURN_CUTOFF_SEC) : rawDur;
     room.turnDurationSec = cleanDur;
     room.turnEndsAt = room.turnStartedAt + Math.round(cleanDur * 1000);
     room.lastActivityAt = Date.now();
     return this.toPublicState(room);
   }
 
-  /** Called when the YouTube song finishes or the Host manually ends/skips the turn */
+  /** Cuts off swings at 19s while letting the default turn song finish playing its outro to 24s */
+  cutoffTurnForSongOutro(
+    code: string,
+    outroSec: number = DEFAULT_TURN_SONG_END_SEC - DEFAULT_TURN_CUTOFF_SEC,
+    now: number = Date.now(),
+  ): RoomState | null {
+    const room = this.rooms.get(normalizeRoomCode(code));
+    if (!room || room.phase !== 'playing' || !room.turnActive) return null;
+
+    this.stopTurnInternal(room);
+    room.turnSongOutro = true;
+    room.turnSongOutroEndsAt = now + Math.round(Math.max(2, outroSec) * 1000);
+    room.lastActivityAt = now;
+    return this.toPublicState(room);
+  }
+
+  /** Called when the turn song finishes or the Host manually ends/skips the turn */
   endTurn(code: string, options?: { advance?: boolean }): RoomState | null {
     const room = this.rooms.get(normalizeRoomCode(code));
     if (!room || room.phase === 'broken') return null;
 
+    room.roundIntroEndsAt = null;
+    room.turnSongOutro = false;
+    room.turnSongOutroEndsAt = null;
     this.stopTurnInternal(room);
     if (options?.advance !== false && room.config.turnMode === 'queue') {
       this.selectNextConnectedPlayer(room);
@@ -479,6 +680,9 @@ export class RoomManager {
     const idx = room.players.findIndex((p) => p.id === playerId && p.connected);
     if (idx === -1) return null;
 
+    room.roundIntroEndsAt = null;
+    room.turnSongOutro = false;
+    room.turnSongOutroEndsAt = null;
     this.stopTurnInternal(room);
     room.activePlayerIndex = idx;
     room.swingsLeftInTurn = room.config.swingsPerTurn;
@@ -496,10 +700,17 @@ export class RoomManager {
     room.players.splice(idx, 1);
 
     if (room.players.length === 0) {
+      room.roundStarted = false;
+      room.roundIntroEndsAt = null;
+      room.turnSongOutro = false;
+      room.turnSongOutroEndsAt = null;
       this.stopTurnInternal(room);
       room.activePlayerIndex = 0;
       if (room.phase === 'playing') room.phase = 'lobby';
     } else if (wasActive) {
+      room.roundIntroEndsAt = null;
+      room.turnSongOutro = false;
+      room.turnSongOutroEndsAt = null;
       this.stopTurnInternal(room);
       room.activePlayerIndex = idx % room.players.length;
       if (!room.players[room.activePlayerIndex]?.connected) {
@@ -619,6 +830,9 @@ export class RoomManager {
       if (room.currentHp <= 0) {
         outcome = 'break';
         room.phase = 'broken';
+        room.roundIntroEndsAt = null;
+        room.turnSongOutro = false;
+        room.turnSongOutroEndsAt = null;
         this.stopTurnInternal(room);
         room.stats.breakerPlayerId = pending.playerId;
         room.stats.breakerName = pending.playerName;
@@ -682,6 +896,10 @@ export class RoomManager {
     room.totalHitsReceived = 0;
     room.pendingSwings.clear();
     room.stats = emptyStats();
+    room.roundStarted = false;
+    room.roundIntroEndsAt = null;
+    room.turnSongOutro = false;
+    room.turnSongOutroEndsAt = null;
     this.stopTurnInternal(room);
 
     for (const p of room.players) {
@@ -707,8 +925,15 @@ export class RoomManager {
     return this.toPublicState(room);
   }
 
-  tickTimers(now: number = Date.now()): Array<{ code: string; state: RoomState }> {
-    const updated: Array<{ code: string; state: RoomState }> = [];
+  tickTimers(
+    now: number = Date.now(),
+  ): Array<{ code: string; state: RoomState; playTurnSong?: boolean; stopTurnSong?: boolean }> {
+    const updated: Array<{
+      code: string;
+      state: RoomState;
+      playTurnSong?: boolean;
+      stopTurnSong?: boolean;
+    }> = [];
     for (const room of this.rooms.values()) {
       for (const [id, pending] of room.pendingSwings.entries()) {
         if (now - pending.createdAt > 5000) {
@@ -716,18 +941,50 @@ export class RoomManager {
         }
       }
 
-      // Safety fallback: end turn if YouTube ENDED event wasn't received within +2s of song duration
+      // 1. Auto-start Turn 1 right when the 16s round intro banner ends
+      if (room.phase !== 'broken' && room.roundIntroEndsAt !== null && now >= room.roundIntroEndsAt) {
+        const next = this.completeRoundIntro(room.code, now);
+        if (next) {
+          updated.push({ code: room.code, state: next, playTurnSong: next.turnActive });
+        }
+        continue;
+      }
+
+      // 2. Active turn hitting cutoff fallback
+      if (room.phase === 'playing' && room.turnActive && room.turnEndsAt !== null) {
+        const isDefaultSong = room.config.turnYoutubeVideoId === DEFAULT_YOUTUBE_VIDEO_ID;
+        if (isDefaultSong && now >= room.turnEndsAt + 1000) {
+          const next = this.cutoffTurnForSongOutro(
+            room.code,
+            DEFAULT_TURN_SONG_END_SEC - DEFAULT_TURN_CUTOFF_SEC,
+            now,
+          );
+          if (next) {
+            updated.push({ code: room.code, state: next });
+          }
+          continue;
+        }
+        if (!isDefaultSong && now >= room.turnEndsAt + 2000) {
+          this.stopTurnInternal(room);
+          if (room.config.turnMode === 'queue') {
+            this.selectNextConnectedPlayer(room);
+          }
+          updated.push({ code: room.code, state: this.toPublicState(room), stopTurnSong: true });
+          continue;
+        }
+      }
+
+      // 3. Outro fallback: advance player when default song finishes (~24s)
       if (
         room.phase === 'playing' &&
-        room.turnActive &&
-        room.turnEndsAt !== null &&
-        now >= room.turnEndsAt + 2000
+        room.turnSongOutro &&
+        room.turnSongOutroEndsAt !== null &&
+        now >= room.turnSongOutroEndsAt + 1500
       ) {
-        this.stopTurnInternal(room);
-        if (room.config.turnMode === 'queue') {
-          this.selectNextConnectedPlayer(room);
+        const next = this.endTurn(room.code, { advance: true });
+        if (next) {
+          updated.push({ code: room.code, state: next, stopTurnSong: true });
         }
-        updated.push({ code: room.code, state: this.toPublicState(room) });
       }
     }
     return updated;
@@ -782,6 +1039,10 @@ export class RoomManager {
       activePlayerIndex: room.activePlayerIndex,
       activePlayerId,
       turnActive: room.turnActive,
+      roundStarted: room.roundStarted,
+      roundIntroEndsAt: room.roundIntroEndsAt,
+      turnSongOutro: room.turnSongOutro,
+      turnSongOutroEndsAt: room.turnSongOutroEndsAt,
       turnStartedAt: room.turnStartedAt,
       turnDurationSec: room.turnDurationSec,
       swingsLeftInTurn: room.swingsLeftInTurn,

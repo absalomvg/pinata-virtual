@@ -7,7 +7,12 @@ import { HostView } from './host/HostView';
 type AppRoute =
   | { mode: 'home' }
   | { mode: 'host'; code: string }
-  | { mode: 'play'; code: string; pair?: { playerId: string; pairToken: string } | null };
+  | {
+      mode: 'play';
+      code: string;
+      pair?: { playerId: string; pairToken: string } | null;
+      hostRemoteToken?: string | null;
+    };
 
 function parseRoute(): AppRoute {
   const path = window.location.pathname;
@@ -33,7 +38,13 @@ function parseRoute(): AppRoute {
         pair = { playerId: pairPlayerId, pairToken };
       }
     }
-    return { mode: 'play', code, pair };
+    const rawHostRemote = (params.get('hostRemote') || '').trim();
+    return {
+      mode: 'play',
+      code,
+      pair,
+      hostRemoteToken: rawHostRemote || null,
+    };
   }
 
   return { mode: 'home' };
@@ -143,9 +154,10 @@ export const App: React.FC = () => {
         />
       ) : route.mode === 'play' ? (
         <MobileView
-          key={`play-${route.code}-${route.pair?.playerId ?? ''}`}
+          key={`play-${route.code}-${route.pair?.playerId ?? ''}-${route.hostRemoteToken ? 'hr' : ''}`}
           initialRoomCode={route.code}
           initialPair={route.pair ?? null}
+          initialHostRemoteToken={route.hostRemoteToken ?? null}
           onNavigateHome={() => navigate('/')}
         />
       ) : (
