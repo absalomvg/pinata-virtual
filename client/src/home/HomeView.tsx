@@ -167,7 +167,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             Piñata Virtual
           </h1>
           <div className="inline-block border-y-2 border-[#261A16]/70 px-4 py-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#C82829]">
-            Juego de Patio · En vivo o Meet / Zoom
+            Juego de Patio · Presencial o Remoto
           </div>
           <p className="text-sm sm:text-base text-[#665249] max-w-xl mx-auto pt-1 leading-relaxed">
             Elige tu carta: abre una sala independiente para tu fiesta o entra con el PIN de 6
@@ -240,8 +240,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div>
                   <div className="loteria-banner text-xl py-1 px-2">La Fiesta</div>
                   <p className="text-xs text-[#665249] text-center mt-2 leading-relaxed">
-                    Abre el escenario 3D y genera un PIN y link único para pantalla en vivo o Meet /
-                    Zoom.
+                    Abre el escenario 3D y genera un PIN y link único para jugar presencial o
+                    remoto.
                   </p>
                 </div>
               </div>
@@ -340,8 +340,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </form>
         </div>
 
-        <footer className="text-center text-xs font-semibold text-[#665249] pt-1">
-          Sin cuentas ni registros · Cada sala es privada con su PIN y se elimina al cerrarla.
+        <footer className="text-center text-xs font-semibold text-[#665249] pt-1 space-y-1">
+          <div>
+            Sin cuentas ni registros · Cada sala es privada con su PIN y se elimina al cerrarla.
+          </div>
+          <div className="text-[11px] font-extrabold tracking-wider uppercase text-[#261A16]/75">
+            By Absa &amp; Neon
+          </div>
         </footer>
       </div>
     </div>

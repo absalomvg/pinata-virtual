@@ -99,7 +99,6 @@ export const HostView: React.FC<HostViewProps> = ({
   const [qrExpanded, setQrExpanded] = useState(false);
   const [qrHidden, setQrHidden] = useState(false);
   const [strikePanelHidden, setStrikePanelHidden] = useState(true);
-  const [strikePanelMinimized, setStrikePanelMinimized] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [pinataPickerOpen, setPinataPickerOpen] = useState(false);
   const [presetThumbs, setPresetThumbs] = useState<Partial<Record<PinataPresetId, string>>>(() => {
@@ -110,8 +109,9 @@ export const HostView: React.FC<HostViewProps> = ({
     }
     return initial;
   });
-  const [muted, setMuted] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [bgMusicPaused, setBgMusicPaused] = useState(false);
+  const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
   const [turnStarting, setTurnStarting] = useState(false);
   const [highQuality, setHighQuality] = useState(true);
   const [inStrikeZone, setInStrikeZone] = useState(true);
@@ -518,12 +518,17 @@ export const HostView: React.FC<HostViewProps> = ({
     return () => window.clearTimeout(id);
   }, [turnStarting]);
 
+  // Keep background music in playlist mode (MIDI option hidden for now)
+  useEffect(() => {
+    audioRef.current?.setBgMusicMode('playlist');
+  }, []);
+
   // Manage festive ambient background music:
   // Plays softly whenever there is NO active YouTube turn song (and piñata isn't broken),
-  // and turns off immediately when the YouTube turn song starts!
+  // and turns off immediately when the YouTube turn song starts or host pauses it.
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !audioUnlocked || muted) {
+    if (!audio || !audioUnlocked || bgMusicPaused) {
       audio?.stopBackgroundMusic();
       return;
     }
@@ -543,13 +548,17 @@ export const HostView: React.FC<HostViewProps> = ({
     return () => {
       // keep playing across minor state updates; cleaned up on unmount below
     };
-  }, [audioUnlocked, muted, turnStarting, roomState?.turnActive, roomState?.turnEndsAt, roomState?.phase]);
+  }, [audioUnlocked, bgMusicPaused, turnStarting, roomState?.turnActive, roomState?.turnEndsAt, roomState?.phase]);
 
   useEffect(() => {
     const audio = audioRef.current;
+    if (!audio) return;
+    audio.onTrackChange(setCurrentTrackIndex);
+    setCurrentTrackIndex(audio.getCurrentTrackIndex());
     return () => {
-      audio?.stopBackgroundMusic();
-      audio?.stopCelebrationMusic();
+      audio.onTrackChange(null);
+      audio.stopBackgroundMusic();
+      audio.stopCelebrationMusic();
     };
   }, []);
 
@@ -609,14 +618,16 @@ export const HostView: React.FC<HostViewProps> = ({
     getSocket().emit('turn:end', { roomCode: current.code, advance: true });
   }, []);
 
-  const toggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    audioRef.current?.setMuted(next);
-    if (!next) {
+  const toggleBgMusicPaused = () => {
+    if (!audioUnlocked) {
+      audioRef.current?.setMuted(false);
+      audioRef.current?.setBgMusicMode('playlist');
       audioRef.current?.unlock();
+      setBgMusicPaused(false);
       setAudioUnlocked(true);
+      return;
     }
+    setBgMusicPaused((v) => !v);
   };
 
   const toggleQuality = () => {
@@ -799,7 +810,7 @@ export const HostView: React.FC<HostViewProps> = ({
               )}
             </div>
             <div className="flex-1 min-w-0 text-left">
-              <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#665249] leading-none">
+              <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#D91E63] leading-none">
                 Elige la piñata
               </div>
               <div className="text-xs sm:text-sm font-extrabold tracking-tight leading-tight text-[#261A16] truncate mt-0.5">
@@ -858,7 +869,7 @@ export const HostView: React.FC<HostViewProps> = ({
             >
               <div className="loteria-card-inner border-[#261A16] p-2.5 max-h-[65dvh] overflow-y-auto space-y-2">
                 <div className="flex items-center justify-between px-0.5 pb-1.5 border-b border-[#261A16]/15">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#665249]">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#D91E63]">
                     Elige la piñata
                   </span>
                   <span className="font-mono text-[10px] font-bold text-[#665249]">
@@ -923,19 +934,6 @@ export const HostView: React.FC<HostViewProps> = ({
             </kbd>
           </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setGalleryOpen(true);
-            }}
-            className="loteria-btn p-2 rounded-[6px] bg-[#D91E63] text-[#FBF7EE]"
-            title="Reglas y ajustes"
-            aria-label="Reglas y ajustes"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
           {roomState?.phase === 'broken' && (
             <button
               type="button"
@@ -998,26 +996,48 @@ export const HostView: React.FC<HostViewProps> = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              if (!audioUnlocked) {
-                setMuted(false);
-                audioRef.current?.setMuted(false);
-                audioRef.current?.unlock();
-                setAudioUnlocked(true);
-              } else {
-                toggleMute();
-              }
+              toggleBgMusicPaused();
             }}
             className={`loteria-btn inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[6px] text-xs font-extrabold ${
-              !audioUnlocked && !muted
+              !audioUnlocked
                 ? 'bg-[#E5A91A] text-[#261A16] animate-pulse'
-                : muted
+                : bgMusicPaused
                   ? 'bg-[#FBF7EE] text-[#C82829]'
-                  : 'bg-[#FBF7EE] text-[#261A16]'
+                  : 'bg-[#2A7B4F] text-[#FBF7EE]'
             }`}
-            title={muted ? 'Activar sonido' : !audioUnlocked ? 'Activar música festiva' : 'Silenciar'}
+            title={
+              !audioUnlocked
+                ? 'Activar música de fondo'
+                : bgMusicPaused
+                  ? 'Reanudar música de fondo'
+                  : 'Pausar música de fondo'
+            }
           >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            {!audioUnlocked && !muted && <span className="hidden sm:inline">Música</span>}
+            {audioUnlocked && bgMusicPaused ? (
+              <VolumeX className="w-4 h-4" />
+            ) : (
+              <Volume2
+                className={`w-4 h-4 ${
+                  audioUnlocked && !bgMusicPaused && !isTurnRunning && roomState?.phase !== 'broken'
+                    ? 'animate-music-blink'
+                    : ''
+                }`}
+              />
+            )}
+            <span className="hidden sm:inline">Música</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setGalleryOpen(true);
+            }}
+            className="loteria-btn p-2 rounded-[6px] bg-[#D91E63] text-[#FBF7EE]"
+            title="Reglas y ajustes"
+            aria-label="Reglas y ajustes"
+          >
+            <Settings className="w-4 h-4" />
           </button>
 
           <button
@@ -1069,7 +1089,7 @@ export const HostView: React.FC<HostViewProps> = ({
           ref={ytPlayerRef}
           videoId={roomState.config.turnYoutubeVideoId}
           active={roomState.turnActive && roomState.turnEndsAt !== null && roomState.phase === 'playing'}
-          muted={muted}
+          muted={false}
           onDurationKnown={handleSongDurationKnown}
           onProgress={(currentSec, durationSec) => setSongProgress({ currentSec, durationSec })}
           onSongEnded={handleSongEnded}
@@ -1096,11 +1116,9 @@ export const HostView: React.FC<HostViewProps> = ({
             <StrikeZonePanel
               mode={roomState.config.strikeZoneMode ?? 'classic'}
               turnActive={roomState.turnActive}
-              minimized={strikePanelMinimized}
               onChangeMode={(strikeZoneMode) => handleUpdateConfig({ strikeZoneMode })}
               onShufflePositions={handleShuffleStrikeZones}
-              onToggleMinimized={() => setStrikePanelMinimized((v) => !v)}
-              onHide={() => setStrikePanelHidden(true)}
+              onClose={() => setStrikePanelHidden(true)}
             />
           )}
 
@@ -1142,7 +1160,7 @@ export const HostView: React.FC<HostViewProps> = ({
                 {formattedPin}
               </div>
               <div className="text-[10px] font-medium text-[#665249]">
-                En vivo o chat Meet / Zoom
+                Presencial o remoto
               </div>
             </div>
 
@@ -1225,7 +1243,7 @@ export const HostView: React.FC<HostViewProps> = ({
                   {joinUrl}
                 </div>
                 <div className="text-[11px] font-semibold text-[#665249] mt-1">
-                  Pégalo en el chat de Meet / Zoom o escanea desde el celular
+                  Comparte el enlace en remoto o escanea presencial desde el celular
                 </div>
               </div>
               <div className="flex items-center justify-center gap-2">
@@ -1320,6 +1338,19 @@ export const HostView: React.FC<HostViewProps> = ({
           config={roomState.config}
           onUpdateConfig={handleUpdateConfig}
           onClose={() => setGalleryOpen(false)}
+          bgMusicPaused={bgMusicPaused}
+          onToggleBgMusicPaused={toggleBgMusicPaused}
+          currentTrackIndex={currentTrackIndex}
+          onSelectPlaylistTrack={(idx) => {
+            audioRef.current?.setBgMusicMode('playlist');
+            audioRef.current?.selectPlaylistTrack(idx);
+            setBgMusicPaused(false);
+            if (!audioUnlocked) {
+              audioRef.current?.setMuted(false);
+              audioRef.current?.unlock();
+              setAudioUnlocked(true);
+            }
+          }}
         />
       )}
 

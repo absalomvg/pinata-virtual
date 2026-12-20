@@ -8,6 +8,7 @@ import {
   Target,
   Users,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -20,18 +21,27 @@ import {
   type TurnMode,
 } from '../../../shared/types';
 import { MobileFeedbackEngine } from '../controller/hapticAudio';
+import { BG_PLAYLIST_TRACKS } from '../engine/HostAudio';
 import { extractYouTubeVideoId } from './YouTubeSongPlayer';
 
 interface PinataGalleryProps {
   config: PinataConfig;
   onUpdateConfig: (patch: Partial<PinataConfig>) => void;
   onClose: () => void;
+  bgMusicPaused: boolean;
+  onToggleBgMusicPaused: () => void;
+  currentTrackIndex: number;
+  onSelectPlaylistTrack: (index: number) => void;
 }
 
 export const PinataGallery: React.FC<PinataGalleryProps> = ({
   config,
   onUpdateConfig,
   onClose,
+  bgMusicPaused,
+  onToggleBgMusicPaused,
+  currentTrackIndex,
+  onSelectPlaylistTrack,
 }) => {
   const previewAudioRef = useRef<MobileFeedbackEngine | null>(null);
   if (!previewAudioRef.current) {
@@ -418,6 +428,51 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                           }`}
                         >
                           {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Background Music Playlist Controls (MIDI option hidden for now) */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
+                      Música de fondo · Loop
+                    </label>
+                    <button
+                      type="button"
+                      onClick={onToggleBgMusicPaused}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-[4px] border-[1.5px] border-[#261A16] text-[10px] font-extrabold uppercase transition ${
+                        bgMusicPaused
+                          ? 'bg-[#FBF7EE] text-[#C82829]'
+                          : 'bg-[#2A7B4F] text-[#FBF7EE]'
+                      }`}
+                    >
+                      {bgMusicPaused ? (
+                        <VolumeX className="w-3 h-3" />
+                      ) : (
+                        <Volume2 className="w-3 h-3" />
+                      )}
+                      {bgMusicPaused ? 'Reanudar' : 'Pausar'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {BG_PLAYLIST_TRACKS.map((track, idx) => {
+                      const active = currentTrackIndex === idx && !bgMusicPaused;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          onClick={() => onSelectPlaylistTrack(idx)}
+                          className={`text-left px-2.5 py-1.5 rounded-[4px] border-[1.5px] text-[11px] font-bold transition truncate ${
+                            active
+                              ? 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]'
+                              : 'bg-[#FBF7EE] text-[#261A16] border-[#261A16]/25 hover:border-[#261A16]'
+                          }`}
+                          title={track.title}
+                        >
+                          {idx + 1}. {track.title}
                         </button>
                       );
                     })}

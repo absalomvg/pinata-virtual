@@ -1202,54 +1202,77 @@ export function buildYear2027Pinata(): BuiltPinata {
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const palette = ['#D91E63', '#E5A91A', '#1E6FA8', '#2A7B4F'];
-  const goldMat = getCrepeMaterial(['#E5A91A', '#FACC15'], { rows: 10, metallic: true, seed: 1700 });
+  const palette = ['#FACC15', '#E5A91A', '#18181B', '#FBF7EE'];
   const detachableParts: DetachablePart[] = [];
   const fringePools: PeelableFringePool[] = [];
   const streamers: StreamerRibbon[] = [];
 
-  // Celebratory gold top bar & star topper
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.18, 0.42), goldMat);
-  bar.position.set(0, 0.72, 0);
-  bar.castShadow = true;
-  bodyGroup.add(bar);
-  detachableParts.push({ mesh: bar, detachAtStage: 4, color: '#E5A91A', detached: false });
+  // Sparkling metallic-gold glitter foil front face
+  const goldFrontMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0.0, '#FDE047');
+      grad.addColorStop(0.32, '#EAB308');
+      grad.addColorStop(0.62, '#FACC15');
+      grad.addColorStop(1.0, '#CA8A04');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
 
-  // Gold star topper above the bar
-  const starShape = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-    const r = i % 2 === 0 ? 0.34 : 0.15;
-    const x = Math.cos(a) * r;
-    const y = Math.sin(a) * r;
-    if (i === 0) starShape.moveTo(x, y);
-    else starShape.lineTo(x, y);
-  }
-  starShape.closePath();
-  const starGeom = new THREE.ExtrudeGeometry(starShape, {
-    depth: 0.18,
-    bevelEnabled: true,
-    bevelSize: 0.025,
-    bevelThickness: 0.025,
-  });
-  starGeom.translate(0, 0, -0.09);
-  const star = new THREE.Mesh(starGeom, goldMat);
-  star.position.set(0, 1.08, 0);
-  bodyGroup.add(star);
+      // Sparkling gold glitter specks
+      let s = 1711;
+      const rand = () => {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+      };
+      for (let i = 0; i < 650; i++) {
+        const gx = rand() * size;
+        const gy = rand() * size;
+        const gr = 1.5 + rand() * 3.8;
+        ctx.fillStyle =
+          rand() > 0.45
+            ? `rgba(255, 251, 210, ${0.35 + rand() * 0.55})`
+            : `rgba(146, 86, 6, ${0.28 + rand() * 0.35})`;
+        ctx.beginPath();
+        ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Diagonal metallic sheen ribbon
+      ctx.fillStyle = 'rgba(255, 255, 230, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(size * 0.10, size * 0.90);
+      ctx.lineTo(size * 0.58, 0);
+      ctx.lineTo(size * 0.78, 0);
+      ctx.lineTo(size * 0.28, size);
+      ctx.closePath();
+      ctx.fill();
+    },
+    '#FACC15',
+    1711,
+    { rows: 14, metallic: true },
+  );
 
-  const depth = 0.46;
+  // Deep matte charcoal-black crepe sides & backing bridge
+  const blackSideMat = getCrepeMaterial(['#18181B', '#27272A'], { rows: 14, seed: 1712 });
+
+  // Matte-black crepe backing bridge uniting the stacked 2x2 block ("20" over "27")
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(1.42, 1.88, 0.34), blackSideMat);
+  bridge.position.set(0, 0.01, -0.10);
+  bridge.castShadow = true;
+  bridge.receiveShadow = true;
+  bodyGroup.add(bridge);
+  detachableParts.push({ mesh: bridge, detachAtStage: 4, color: '#18181B', detached: false });
+
+  const depth = 0.54;
   const digitSpecs: Array<{
     shape: THREE.Shape;
     x: number;
-    color: string;
-    metallic?: boolean;
+    y: number;
     detachAt: 1 | 2 | 3 | 4;
-    seed: number;
   }> = [
-    { shape: makeDigit2Shape(), x: -1.11, color: '#D91E63', detachAt: 4, seed: 1701 },
-    { shape: makeDigit0Shape(), x: -0.37, color: '#E5A91A', metallic: true, detachAt: 3, seed: 1702 },
-    { shape: makeDigit2Shape(), x: 0.37, color: '#1E6FA8', detachAt: 2, seed: 1703 },
-    { shape: makeDigit7Shape(), x: 1.11, color: '#2A7B4F', detachAt: 1, seed: 1704 },
+    { shape: makeDigit2Shape(0.74, 1.04, 0.22), x: -0.46, y: 0.56, detachAt: 4 },
+    { shape: makeDigit0Shape(0.74, 1.04, 0.22), x: 0.46, y: 0.56, detachAt: 2 },
+    { shape: makeDigit2Shape(0.74, 1.04, 0.22), x: -0.46, y: -0.54, detachAt: 3 },
+    { shape: makeDigit7Shape(0.74, 1.04, 0.22), x: 0.46, y: -0.54, detachAt: 1 },
   ];
 
   for (const spec of digitSpecs) {
@@ -1257,62 +1280,62 @@ export function buildYear2027Pinata(): BuiltPinata {
     const geom = new THREE.ExtrudeGeometry(spec.shape, {
       depth,
       bevelEnabled: true,
-      bevelThickness: 0.045,
-      bevelSize: 0.032,
+      bevelThickness: 0.035,
+      bevelSize: 0.024,
       bevelSegments: 2,
     });
     geom.translate(0, 0, -depth / 2);
     scaleGeometryUVs(geom, 0.55, 0.55);
 
-    const mesh = new THREE.Mesh(
-      geom,
-      getCrepeMaterial([spec.color], { rows: 14, metallic: spec.metallic, seed: spec.seed }),
-    );
+    // ExtrudeGeometry material index 0 = front/back caps (gold foil), index 1 = side walls (black crepe)
+    const mesh = new THREE.Mesh(geom, [goldFrontMat, blackSideMat]);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     grp.add(mesh);
 
-    const fringes = createPerimeterFringes(spec.shape, spec.color, depth + 0.04, 24);
+    const fringes = createPerimeterFringes(spec.shape, '#18181B', depth - 0.02, 26);
+    fringes.mesh.position.z = -0.04;
     grp.add(fringes.mesh);
     fringePools.push(fringes.pool);
 
-    const dStreamers = createStreamerCluster(
-      new THREE.Vector3(0, -0.54, 0),
-      palette,
-      3,
-      [0.65, 1.05],
-      0.18,
-    );
-    grp.add(dStreamers.group);
-    streamers.push(...dStreamers.ribbons);
-
-    grp.position.set(spec.x, 0.06, 0);
+    grp.position.set(spec.x, spec.y, 0.04);
     bodyGroup.add(grp);
 
     if (spec.detachAt < 4) {
       const stump = createCardboardStump(0.18, true, palette);
-      stump.position.set(spec.x, 0.65, 0.24);
+      stump.position.set(spec.x, spec.y, -0.02);
       bodyGroup.add(stump);
       detachableParts.push({
         mesh: grp,
         detachAtStage: spec.detachAt,
         stumpMesh: stump,
-        color: spec.color,
+        color: '#FACC15',
         detached: false,
       });
     } else {
       detachableParts.push({
         mesh: grp,
         detachAtStage: 4,
-        color: spec.color,
+        color: '#FACC15',
         detached: false,
       });
     }
   }
 
-  const ropeAttachY = 1.62;
-  root.add(createVHarness(-0.95, 0.95, 0.78, ropeAttachY));
-  const damageGroup = createDamageOverlay(0.9, depth / 2 + 0.05, palette);
+  // Hanging black & gold celebratory streamers underneath the 2x2 block
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.10, 0),
+    ['#18181B', '#FACC15', '#E5A91A', '#18181B'],
+    9,
+    [0.66, 1.12],
+    0.58,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.66;
+  root.add(createVHarness(-0.46, 0.46, 1.06, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.9, depth / 2 + 0.12, palette);
   bodyGroup.add(damageGroup);
 
   return finalizePinata(
@@ -1323,7 +1346,7 @@ export function buildYear2027Pinata(): BuiltPinata {
     detachableParts,
     fringePools,
     palette,
-    1.55,
+    1.52,
     ropeAttachY,
   );
 }
@@ -1501,16 +1524,32 @@ export function buildAnoViejoPinata(): BuiltPinata {
 }
 
 /* ============================================================================
-   9. GEMINI — Iconic 4-Point Metallic Crepe Sparkle Star
+   9. GEMINI — Iconic 4-Color Google Sparkle Star (Red/Yellow/Green/Blue)
 ============================================================================ */
-function makeSparkleShape(radius: number, pinch = 0.17): THREE.Shape {
+function makeSparkleShape(radius: number, pinch = 0.22, tipRadius = 0.075): THREE.Shape {
   const s = new THREE.Shape();
   const c = radius * pinch;
-  s.moveTo(0, radius);
-  s.bezierCurveTo(c, c, c, c, radius, 0);
-  s.bezierCurveTo(c, -c, c, -c, 0, -radius);
-  s.bezierCurveTo(-c, -c, -c, -c, -radius, 0);
-  s.bezierCurveTo(-c, c, -c, c, 0, radius);
+  const t = Math.min(tipRadius, radius * 0.12);
+  const r = radius;
+
+  // Trace clockwise starting near the top rounded tip
+  s.moveTo(-t * 0.72, r - t * 0.9);
+  s.quadraticCurveTo(0, r + t * 0.18, t * 0.72, r - t * 0.9);
+
+  // Top-right concave curve -> right rounded tip
+  s.bezierCurveTo(c * 1.15, c * 1.25, c * 1.25, c * 1.15, r - t * 0.9, t * 0.72);
+  s.quadraticCurveTo(r + t * 0.18, 0, r - t * 0.9, -t * 0.72);
+
+  // Bottom-right concave curve -> bottom rounded tip
+  s.bezierCurveTo(c * 1.25, -c * 1.15, c * 1.15, -c * 1.25, t * 0.72, -r + t * 0.9);
+  s.quadraticCurveTo(0, -r - t * 0.18, -t * 0.72, -r + t * 0.9);
+
+  // Bottom-left concave curve -> left rounded tip
+  s.bezierCurveTo(-c * 1.15, -c * 1.25, -c * 1.25, -c * 1.15, -r + t * 0.9, -t * 0.72);
+  s.quadraticCurveTo(-r - t * 0.18, 0, -r + t * 0.9, t * 0.72);
+
+  // Top-left concave curve back to top tip
+  s.bezierCurveTo(-c * 1.25, c * 1.15, -c * 1.15, c * 1.25, -t * 0.72, r - t * 0.9);
   s.closePath();
   return s;
 }
@@ -1520,25 +1559,25 @@ export function buildGeminiPinata(): BuiltPinata {
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const palette = ['#4285F4', '#9B72CB', '#24C1E0', '#D96570'];
+  const palette = ['#4285F4', '#EA4335', '#FBBC04', '#34A853'];
   const detachableParts: DetachablePart[] = [];
   const fringePools: PeelableFringePool[] = [];
   const streamers: StreamerRibbon[] = [];
 
-  const starRadius = 1.26;
-  const depth = 0.46;
-  const starShape = makeSparkleShape(starRadius, 0.17);
+  const starRadius = 1.32;
+  const depth = 0.48;
+  const starShape = makeSparkleShape(starRadius, 0.21, 0.08);
   const starGeom = new THREE.ExtrudeGeometry(starShape, {
     depth,
     bevelEnabled: true,
-    bevelThickness: 0.055,
+    bevelThickness: 0.06,
     bevelSize: 0.04,
     bevelSegments: 3,
     curveSegments: 32,
   });
   starGeom.translate(0, 0, -depth / 2);
 
-  // Normalize front/back UVs into [0,1]x[0,1] so the Gemini gradient spans edge to edge
+  // Normalize front/back UVs into [0,1]x[0,1] (flipY=true => canvas y=0 is TOP, y=size is BOTTOM)
   const posAttr = starGeom.attributes.position as THREE.BufferAttribute;
   const uvAttr = starGeom.attributes.uv as THREE.BufferAttribute;
   for (let i = 0; i < uvAttr.count; i++) {
@@ -1546,62 +1585,89 @@ export function buildGeminiPinata(): BuiltPinata {
     const py = posAttr.getY(i);
     uvAttr.setXY(
       i,
-      THREE.MathUtils.clamp((px + 1.32) / 2.64, 0, 1),
-      THREE.MathUtils.clamp((py + 1.32) / 2.64, 0, 1),
+      THREE.MathUtils.clamp((px + 1.38) / 2.76, 0, 1),
+      THREE.MathUtils.clamp((py + 1.38) / 2.76, 0, 1),
     );
   }
   uvAttr.needsUpdate = true;
 
   const geminiMat = createPaintedCrepeMaterial(
     (ctx, size) => {
-      // Rich diagonal Gemini gradient sweeping Blue -> Indigo/Violet -> Coral-Rose
-      const grad = ctx.createLinearGradient(0, size, size, 0);
-      grad.addColorStop(0.0, '#1A73E8');
-      grad.addColorStop(0.32, '#4285F4');
-      grad.addColorStop(0.58, '#8E5AF7');
-      grad.addColorStop(0.80, '#B569A8');
-      grad.addColorStop(1.0, '#D96570');
-      ctx.fillStyle = grad;
+      // Base Google Blue fills the center and right lobe
+      ctx.fillStyle = '#307DF6';
       ctx.fillRect(0, 0, size, size);
 
-      // Luminous cyan shimmer along top-right tip
-      const cyanGlow = ctx.createRadialGradient(
+      // Top tip: Red
+      const redGlow = ctx.createRadialGradient(
+        size * 0.50,
+        size * 0.04,
+        size * 0.02,
+        size * 0.48,
+        size * 0.12,
+        size * 0.56,
+      );
+      redGlow.addColorStop(0.0, '#FF3B30');
+      redGlow.addColorStop(0.45, '#EA4335');
+      redGlow.addColorStop(0.76, 'rgba(234, 67, 53, 0.35)');
+      redGlow.addColorStop(1.0, 'rgba(234, 67, 53, 0)');
+      ctx.fillStyle = redGlow;
+      ctx.fillRect(0, 0, size, size);
+
+      // Left tip: Yellow
+      const yellowGlow = ctx.createRadialGradient(
+        size * 0.04,
+        size * 0.50,
+        size * 0.02,
+        size * 0.12,
+        size * 0.50,
+        size * 0.54,
+      );
+      yellowGlow.addColorStop(0.0, '#FFBE00');
+      yellowGlow.addColorStop(0.46, '#FBBC04');
+      yellowGlow.addColorStop(0.76, 'rgba(251, 188, 4, 0.32)');
+      yellowGlow.addColorStop(1.0, 'rgba(251, 188, 4, 0)');
+      ctx.fillStyle = yellowGlow;
+      ctx.fillRect(0, 0, size, size);
+
+      // Bottom tip: Green
+      const greenGlow = ctx.createRadialGradient(
+        size * 0.50,
+        size * 0.96,
+        size * 0.02,
+        size * 0.48,
+        size * 0.88,
+        size * 0.54,
+      );
+      greenGlow.addColorStop(0.0, '#14C35E');
+      greenGlow.addColorStop(0.46, '#34A853');
+      greenGlow.addColorStop(0.76, 'rgba(52, 168, 83, 0.32)');
+      greenGlow.addColorStop(1.0, 'rgba(52, 168, 83, 0)');
+      ctx.fillStyle = greenGlow;
+      ctx.fillRect(0, 0, size, size);
+
+      // Right lobe reinforcement: clean bright Google Blue
+      const blueGlow = ctx.createRadialGradient(
+        size * 0.92,
+        size * 0.50,
+        size * 0.02,
         size * 0.78,
-        size * 0.22,
-        10,
-        size * 0.72,
-        size * 0.28,
-        size * 0.52,
+        size * 0.50,
+        size * 0.58,
       );
-      cyanGlow.addColorStop(0, 'rgba(36, 193, 224, 0.78)');
-      cyanGlow.addColorStop(0.45, 'rgba(66, 133, 244, 0.25)');
-      cyanGlow.addColorStop(1, 'rgba(36, 193, 224, 0)');
-      ctx.fillStyle = cyanGlow;
-      ctx.fillRect(0, 0, size, size);
-
-      // Soft warm highlight at sparkle center
-      const coreGlow = ctx.createRadialGradient(
-        size * 0.5,
-        size * 0.5,
-        6,
-        size * 0.5,
-        size * 0.5,
-        size * 0.34,
-      );
-      coreGlow.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
-      coreGlow.addColorStop(0.4, 'rgba(220, 232, 255, 0.2)');
-      coreGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = coreGlow;
+      blueGlow.addColorStop(0.0, '#2E7CF6');
+      blueGlow.addColorStop(0.55, 'rgba(46, 124, 246, 0.72)');
+      blueGlow.addColorStop(1.0, 'rgba(46, 124, 246, 0)');
+      ctx.fillStyle = blueGlow;
       ctx.fillRect(0, 0, size, size);
 
       // Subtle horizontal crepe paper band lines for handmade texture
       for (let y = 0; y < size; y += 18) {
-        ctx.fillStyle = y % 36 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(18,12,42,0.08)';
+        ctx.fillStyle = y % 36 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(20,16,32,0.06)';
         ctx.fillRect(0, y, size, 5);
       }
     },
     '#4285F4',
-    2401,
+    2411,
     { rows: 16, metallic: true },
   );
 
@@ -1611,100 +1677,47 @@ export function buildGeminiPinata(): BuiltPinata {
   bodyGroup.add(mainStar);
   detachableParts.push({ mesh: mainStar, detachAtStage: 4, color: '#4285F4', detached: false });
 
-  const mainFringes = createPerimeterFringes(starShape, '#4285F4', depth + 0.04, 72);
+  const mainFringes = createPerimeterFringes(starShape, '#4285F4', depth + 0.04, 78);
   bodyGroup.add(mainFringes.mesh);
   fringePools.push(mainFringes.pool);
 
-  // Detachable companion mini sparkles
-  const miniConfigs: Array<{
-    pos: [number, number, number];
-    colors: string[];
-    stage: 1 | 2;
-    seed: number;
-    stumpPos: [number, number, number];
-  }> = [
-    {
-      pos: [0.76, 0.72, 0.06],
-      colors: ['#24C1E0', '#4285F4'],
-      stage: 1,
-      seed: 2402,
-      stumpPos: [0.76, 0.72, 0.06],
-    },
-    {
-      pos: [-0.74, -0.64, 0.06],
-      colors: ['#D96570', '#9B72CB'],
-      stage: 2,
-      seed: 2403,
-      stumpPos: [-0.74, -0.64, 0.06],
-    },
-  ];
-
-  const miniShape = makeSparkleShape(0.32, 0.16);
-  const miniDepth = 0.22;
-  for (const cfg of miniConfigs) {
-    const mGeom = new THREE.ExtrudeGeometry(miniShape, {
-      depth: miniDepth,
-      bevelEnabled: true,
-      bevelThickness: 0.025,
-      bevelSize: 0.02,
-      bevelSegments: 2,
-      curveSegments: 20,
-    });
-    mGeom.translate(0, 0, -miniDepth / 2);
-    scaleGeometryUVs(mGeom, 0.8, 0.8);
-    const mMat = getCrepeMaterial(cfg.colors, { rows: 10, metallic: true, seed: cfg.seed });
-    const mMesh = new THREE.Mesh(mGeom, mMat);
-    mMesh.position.set(...cfg.pos);
-    mMesh.castShadow = true;
-    bodyGroup.add(mMesh);
-
-    const stump = createCardboardStump(0.14, true, palette);
-    stump.position.set(...cfg.stumpPos);
-    bodyGroup.add(stump);
-
-    detachableParts.push({
-      mesh: mMesh,
-      detachAtStage: cfg.stage,
-      stumpMesh: stump,
-      color: cfg.colors[0],
-      detached: false,
-    });
-  }
-
-  // Hanging metallic crepe streamers
-  const bottom = createStreamerCluster(
-    new THREE.Vector3(0, -1.24, 0),
-    palette,
-    9,
-    [0.72, 1.16],
-    0.26,
-  );
-  bodyGroup.add(bottom.group);
-  streamers.push(...bottom.ribbons);
-
+  // Detachable color-matched crepe streamer clusters
   const sideLeft = createStreamerCluster(
-    new THREE.Vector3(-0.74, -0.92, 0),
-    ['#24C1E0', '#9B72CB'],
-    2,
-    [0.48, 0.72],
-    0.12,
+    new THREE.Vector3(-1.12, -0.04, 0),
+    ['#FBBC04', '#EA4335', '#34A853'],
+    3,
+    [0.52, 0.80],
+    0.08,
   );
   bodyGroup.add(sideLeft.group);
   streamers.push(...sideLeft.ribbons);
+  detachableParts.push({ mesh: sideLeft.group, detachAtStage: 1, color: '#FBBC04', detached: false });
 
   const sideRight = createStreamerCluster(
-    new THREE.Vector3(0.76, 0.42, 0),
-    ['#4285F4', '#D96570'],
-    2,
-    [0.42, 0.62],
-    0.12,
+    new THREE.Vector3(1.12, -0.04, 0),
+    ['#4285F4', '#EA4335', '#34A853'],
+    3,
+    [0.52, 0.80],
+    0.08,
   );
   bodyGroup.add(sideRight.group);
   streamers.push(...sideRight.ribbons);
+  detachableParts.push({ mesh: sideRight.group, detachAtStage: 2, color: '#4285F4', detached: false });
 
-  const ropeAttachY = 1.62;
-  root.add(createVHarness(-0.22, 0.22, 1.06, ropeAttachY));
-  const damageGroup = createDamageOverlay(0.82, 0.30, palette);
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.28, 0),
+    palette,
+    9,
+    [0.72, 1.18],
+    0.22,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+  detachableParts.push({ mesh: bottom.group, detachAtStage: 3, color: '#34A853', detached: false });
+
+  const ropeAttachY = 1.66;
+  root.add(createVHarness(-0.22, 0.22, 1.04, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.84, 0.30, palette);
   bodyGroup.add(damageGroup);
 
   return finalizePinata(
@@ -1715,7 +1728,7 @@ export function buildGeminiPinata(): BuiltPinata {
     detachableParts,
     fringePools,
     palette,
-    1.42,
+    1.44,
     ropeAttachY,
   );
 }

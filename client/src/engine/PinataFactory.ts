@@ -13,6 +13,30 @@ import {
   buildTeddyBearPinata,
   buildYear2027Pinata,
 } from './CharacterPinatas';
+import {
+  buildCodexPinata,
+  buildCopilotPinata,
+  buildCursorPinata,
+  buildDeepSeekPinata,
+  buildGooglePinata,
+  buildGrokBotPinata,
+  buildMusePinata,
+} from './TechPinatas';
+import {
+  buildAnyaPinata,
+  buildChickenJockeyPinata,
+  buildHelloKittyPinata,
+  buildKpopHuntersPinata,
+  buildLabubuPinata,
+  buildMermaidPinata,
+  buildSailorMoonPinata,
+  buildUnicornPinata,
+} from './PopPinatas';
+import {
+  buildChampagne2027Pinata,
+  buildStar2027Pinata,
+  buildTopHat2027Pinata,
+} from './NewYearPinatas';
 import { createCrepeMaps, getCrepeMaterial } from './CrepeTexture';
 import {
   createCardboardStump,
@@ -1318,14 +1342,50 @@ export function createPinataModel(
       return buildDiablitoPinata();
     case 'year2027':
       return buildYear2027Pinata();
+    case 'champagne_2027':
+      return buildChampagne2027Pinata();
+    case 'star_2027':
+      return buildStar2027Pinata();
+    case 'top_hat_2027':
+      return buildTopHat2027Pinata();
     case 'ano_viejo':
       return buildAnoViejoPinata();
     case 'gemini':
       return buildGeminiPinata();
     case 'claude_code':
       return buildClaudeCodePinata();
+    case 'codex':
+      return buildCodexPinata();
+    case 'cursor':
+      return buildCursorPinata();
+    case 'google':
+      return buildGooglePinata();
+    case 'grok_bot':
+      return buildGrokBotPinata();
+    case 'muse':
+      return buildMusePinata();
+    case 'deepseek':
+      return buildDeepSeekPinata();
+    case 'copilot':
+      return buildCopilotPinata();
     case 'teddy_bear':
       return buildTeddyBearPinata();
+    case 'labubu':
+      return buildLabubuPinata();
+    case 'kpop_hunters':
+      return buildKpopHuntersPinata();
+    case 'unicorn':
+      return buildUnicornPinata();
+    case 'sailor_moon':
+      return buildSailorMoonPinata();
+    case 'anya':
+      return buildAnyaPinata();
+    case 'hello_kitty':
+      return buildHelloKittyPinata();
+    case 'mermaid':
+      return buildMermaidPinata();
+    case 'chicken_jockey':
+      return buildChickenJockeyPinata();
     case 'custom':
       if (customData?.imageDataUrl) {
         return buildCustomPinata(customData);

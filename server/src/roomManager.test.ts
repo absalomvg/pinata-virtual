@@ -31,7 +31,7 @@ describe('RoomManager', () => {
     expect(created.phase).toBe('lobby');
     expect(created.title).toBe('Posada Demo');
     expect(created.code).toMatch(/^\d{6}$/);
-    expect(created.config.presetId).toBe('figma');
+    expect(created.config.presetId).toBe('burrito');
     expect(created.config.turnYoutubeVideoId).toBe('4zpwneFV0CQ');
     expect(created.turnActive).toBe(false);
 

@@ -144,6 +144,19 @@
   animation: pulseRing 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
 
+@keyframes musicSpeakerBlink {
+  0%, 100% {
+    color: #FBF7EE;
+  }
+  50% {
+    color: #FF4D4F;
+  }
+}
+
+.animate-music-blink {
+  animation: musicSpeakerBlink 1.1s ease-in-out infinite;
+}
+
 @keyframes picadoSway {
   0%, 100% {
     transform: rotate(-1.3deg) translateY(0);

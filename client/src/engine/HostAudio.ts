@@ -4,15 +4,54 @@ import {
   renderWarmMexicanLoop,
   type RenderedStereoLoop,
 } from './mexicanLoopSynth';
+import {
+  renderFahSfx,
+  renderKidsYaySfx,
+  renderOofSfx,
+  renderPunchSfx,
+} from './pinataSfxSynth';
+
+export type BgMusicMode = 'midi' | 'playlist';
+
+export interface BgPlaylistTrack {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export const BG_PLAYLIST_TRACKS: BgPlaylistTrack[] = [
+  { id: 'burrito', title: 'Mi Burrito Sabanero', url: '/music/burrito-fondo.mp3' },
+  { id: 'feliznavidad', title: 'Feliz Navidad', url: '/music/feliznavidad.mp3' },
+  { id: 'alliwant', title: 'All I Want for Christmas', url: '/music/alliwant.mp3' },
+  { id: 'unanomas', title: 'Un Año Más', url: '/music/un-ano-mas.mp3' },
+];
 
 export class HostAudio {
   private ctx: AudioContext | null = null;
   private masterBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
   private bgBus: GainNode | null = null;
   private celebrationBus: GainNode | null = null;
   private bgLoopBuffer: AudioBuffer | null = null;
   private celebrationBuffer: AudioBuffer | null = null;
+  private punchBuffers: Array<AudioBuffer | null> = [null, null, null, null, null];
+  private punchFallbackBuffer: AudioBuffer | null = null;
+  private oofBuffer: AudioBuffer | null = null;
+  private fahBuffer: AudioBuffer | null = null;
+  private kidsYayBuffer: AudioBuffer | null = null;
+  private lastPunchAt = 0;
+  private nextVocalAllowedAt = 0;
+  private hitsUntilNextVocal = 1;
+  private lastPunchIdx = -1;
+  private hitVocalIndex = 0;
+  private critVocalIndex = 0;
+  private sfxPreloadStarted = false;
   private bgSource: AudioBufferSourceNode | null = null;
+  private bgMusicMode: BgMusicMode = 'playlist';
+  private playlistAudio: HTMLAudioElement | null = null;
+  private playlistLoadedUrl = '';
+  private currentTrackIndex = 0;
+  private trackChangeCb: ((index: number) => void) | null = null;
   private celSource: AudioBufferSourceNode | null = null;
   private bgStopTimer: number | null = null;
   private celStopTimer: number | null = null;
@@ -78,12 +117,59 @@ export class HostAudio {
       celebrationBus.gain.value = 0;
       celebrationBus.connect(masterBus);
       this.celebrationBus = celebrationBus;
+
+      // Dedicated crisp SFX bus (9 kHz lowpass) -> shared limiter so real MP3s & vocal formants stay bright
+      const sfxBus = ctx.createGain();
+      sfxBus.gain.value = this.muted ? 0 : 0.95;
+      const sfxLp = ctx.createBiquadFilter();
+      sfxLp.type = 'lowpass';
+      sfxLp.frequency.value = 9000;
+      sfxLp.Q.value = 0.707;
+      sfxBus.connect(sfxLp).connect(compressor);
+      this.sfxBus = sfxBus;
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
     this.unlocked = true;
+    this.preloadMp3Sfx(this.ctx);
     return this.ctx;
+  }
+
+  private async loadMp3Buffer(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) return null;
+      const arrayBuf = await res.arrayBuffer();
+      if (arrayBuf.byteLength === 0) return null;
+      return await ctx.decodeAudioData(arrayBuf);
+    } catch {
+      return null;
+    }
+  }
+
+  private preloadMp3Sfx(ctx: AudioContext): void {
+    if (this.sfxPreloadStarted) return;
+    this.sfxPreloadStarted = true;
+    const slots: Array<{ url: string; apply: (buf: AudioBuffer) => void }> = [
+      { url: '/sfx/punch1.mp3', apply: (b) => { this.punchBuffers[0] = b; } },
+      { url: '/sfx/punch2.mp3', apply: (b) => { this.punchBuffers[1] = b; } },
+      { url: '/sfx/punch3.mp3', apply: (b) => { this.punchBuffers[2] = b; } },
+      { url: '/sfx/punch5.mp3', apply: (b) => { this.punchBuffers[3] = b; } },
+      { url: '/sfx/punch6.mp3', apply: (b) => { this.punchBuffers[4] = b; } },
+      { url: '/sfx/oof.mp3', apply: (b) => { this.oofBuffer = b; } },
+      { url: '/sfx/fah.mp3', apply: (b) => { this.fahBuffer = b; } },
+      { url: '/sfx/kids-yay.mp3', apply: (b) => { this.kidsYayBuffer = b; } },
+    ];
+    for (const slot of slots) {
+      void this.loadMp3Buffer(ctx, slot.url).then((buf) => {
+        if (buf && this.ctx === ctx) {
+          slot.apply(buf);
+        }
+      });
+    }
   }
 
   private toAudioBuffer(ctx: AudioContext, rendered: RenderedStereoLoop): AudioBuffer {
@@ -109,6 +195,63 @@ export class HostAudio {
     return this.celebrationBuffer;
   }
 
+  private getPunchBuffer(ctx: AudioContext): AudioBuffer {
+    const loaded: number[] = [];
+    for (let i = 0; i < this.punchBuffers.length; i++) {
+      if (this.punchBuffers[i]) loaded.push(i);
+    }
+    if (loaded.length > 0) {
+      const candidates =
+        loaded.length > 1 ? loaded.filter((idx) => idx !== this.lastPunchIdx) : loaded;
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      this.lastPunchIdx = chosen;
+      return this.punchBuffers[chosen]!;
+    }
+    // Lazy synth fallback only if none of the MP3s are decoded yet / failed to fetch
+    if (!this.punchFallbackBuffer) {
+      this.punchFallbackBuffer = this.toAudioBuffer(ctx, renderPunchSfx(ctx.sampleRate));
+    }
+    return this.punchFallbackBuffer;
+  }
+
+  private getOofBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.oofBuffer) {
+      this.oofBuffer = this.toAudioBuffer(ctx, renderOofSfx(ctx.sampleRate));
+    }
+    return this.oofBuffer;
+  }
+
+  private getFahBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.fahBuffer) {
+      this.fahBuffer = this.toAudioBuffer(ctx, renderFahSfx(ctx.sampleRate));
+    }
+    return this.fahBuffer;
+  }
+
+  private getKidsYayBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.kidsYayBuffer) {
+      this.kidsYayBuffer = this.toAudioBuffer(ctx, renderKidsYaySfx(ctx.sampleRate));
+    }
+    return this.kidsYayBuffer;
+  }
+
+  private playSfxBuffer(
+    ctx: AudioContext,
+    buffer: AudioBuffer,
+    startTime: number,
+    gainValue: number,
+    playbackRate = 1.0,
+  ): void {
+    const dest = this.sfxBus ?? ctx.destination;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = playbackRate;
+    const g = this.createSilentGain(ctx);
+    g.gain.setValueAtTime(gainValue, startTime);
+    src.connect(g).connect(dest);
+    src.start(startTime);
+  }
+
   /** Creates a GainNode initialized strictly at 0 so it can never pop at 1.0 before a scheduled note */
   private createSilentGain(ctx: AudioContext): GainNode {
     const g = ctx.createGain();
@@ -130,6 +273,12 @@ export class HostAudio {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (this.ctx && this.sfxBus) {
+      const now = this.ctx.currentTime;
+      this.sfxBus.gain.cancelScheduledValues(now);
+      this.sfxBus.gain.setValueAtTime(this.sfxBus.gain.value, now);
+      this.sfxBus.gain.linearRampToValueAtTime(muted ? 0 : 0.95, now + 0.04);
+    }
     if (muted) {
       this.stopCelebrationMusic();
       this.stopBackgroundMusic();
@@ -140,18 +289,148 @@ export class HostAudio {
     return this.muted;
   }
 
-  /**
-   * Warm, relaxed Mexican posada / mariachi background loop in F major (~115 BPM):
-   * Pre-rendered into a single seamless stereo AudioBuffer (low-pass filtered at 950 Hz
-   * and peak-limited) and played by one AudioBufferSourceNode — zero real-time oscillator
-   * churn, zero clicks ("chasquidos"), and zero high-frequency spikes.
-   */
-  startBackgroundMusic(): void {
-    if (this.muted || this.bgPlaying) return;
+  private ensurePlaylistAudio(): HTMLAudioElement | null {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+    if (!this.playlistAudio) {
+      const el = new Audio();
+      el.preload = 'none';
+      el.volume = 0.30;
+      el.addEventListener('ended', () => {
+        this.currentTrackIndex = (this.currentTrackIndex + 1) % BG_PLAYLIST_TRACKS.length;
+        this.trackChangeCb?.(this.currentTrackIndex);
+        if (this.bgPlaying && !this.muted && this.bgMusicMode === 'playlist') {
+          this.playCurrentPlaylistTrack(true);
+        }
+      });
+      this.playlistAudio = el;
+    }
+    return this.playlistAudio;
+  }
+
+  private playCurrentPlaylistTrack(restart: boolean): void {
+    const el = this.ensurePlaylistAudio();
+    if (!el) return;
+    const track = BG_PLAYLIST_TRACKS[this.currentTrackIndex] ?? BG_PLAYLIST_TRACKS[0];
+    if (this.playlistLoadedUrl !== track.url) {
+      el.src = track.url;
+      this.playlistLoadedUrl = track.url;
+      el.currentTime = 0;
+    } else if (restart) {
+      el.currentTime = 0;
+    }
+    el.volume = 0.30;
+    el.play().catch(() => {
+      // Ignore autoplay rejections until next user gesture
+    });
+  }
+
+  private pausePlaylistAudio(): void {
+    if (this.playlistAudio) {
+      this.playlistAudio.pause();
+    }
+  }
+
+  private stopMidiLoop(immediate = false): void {
+    if (this.bgStopTimer !== null) {
+      window.clearTimeout(this.bgStopTimer);
+      this.bgStopTimer = null;
+    }
+
+    if (this.ctx && this.bgBus) {
+      const now = this.ctx.currentTime;
+      this.bgBus.gain.cancelScheduledValues(now);
+      if (immediate) {
+        this.bgBus.gain.setValueAtTime(0, now);
+      } else {
+        this.bgBus.gain.setValueAtTime(this.bgBus.gain.value, now);
+        this.bgBus.gain.linearRampToValueAtTime(0, now + 0.16);
+      }
+    }
+
+    if (this.bgSource) {
+      const sourceToStop = this.bgSource;
+      if (immediate) {
+        this.bgSource = null;
+        try {
+          sourceToStop.stop();
+        } catch {
+          // Already stopped
+        }
+        try {
+          sourceToStop.disconnect();
+        } catch {
+          // Already disconnected
+        }
+      } else {
+        this.bgStopTimer = window.setTimeout(() => {
+          this.bgStopTimer = null;
+          if ((!this.bgPlaying || this.bgMusicMode !== 'midi') && this.bgSource === sourceToStop) {
+            try {
+              sourceToStop.stop();
+            } catch {
+              // Already stopped
+            }
+            try {
+              sourceToStop.disconnect();
+            } catch {
+              // Already disconnected
+            }
+            this.bgSource = null;
+          }
+        }, 210);
+      }
+    }
+  }
+
+  setBgMusicMode(mode: BgMusicMode): void {
+    const changed = this.bgMusicMode !== mode;
+    const wasPlaying = this.bgPlaying;
+    this.bgMusicMode = mode;
+
+    // Always enforce strict mutual exclusion even when paused
+    if (mode === 'playlist') {
+      this.stopMidiLoop(true);
+      if (changed && wasPlaying && !this.muted) {
+        this.playCurrentPlaylistTrack(false);
+      }
+    } else {
+      this.pausePlaylistAudio();
+      if (changed && wasPlaying && !this.muted) {
+        this.startMidiLoop();
+      }
+    }
+  }
+
+  getBgMusicMode(): BgMusicMode {
+    return this.bgMusicMode;
+  }
+
+  selectPlaylistTrack(index: number): void {
+    const safeIdx = ((index % BG_PLAYLIST_TRACKS.length) + BG_PLAYLIST_TRACKS.length) % BG_PLAYLIST_TRACKS.length;
+    this.currentTrackIndex = safeIdx;
+    this.trackChangeCb?.(safeIdx);
+    this.playlistLoadedUrl = '';
+    if (this.bgPlaying && !this.muted && this.bgMusicMode === 'playlist') {
+      this.playCurrentPlaylistTrack(true);
+    }
+  }
+
+  nextPlaylistTrack(): void {
+    this.selectPlaylistTrack(this.currentTrackIndex + 1);
+  }
+
+  getCurrentTrackIndex(): number {
+    return this.currentTrackIndex;
+  }
+
+  onTrackChange(cb: ((index: number) => void) | null): void {
+    this.trackChangeCb = cb;
+  }
+
+  private startMidiLoop(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    this.bgPlaying = true;
     if (this.bgStopTimer !== null) {
       window.clearTimeout(this.bgStopTimer);
       this.bgStopTimer = null;
@@ -176,39 +455,31 @@ export class HostAudio {
     }
   }
 
+  /**
+   * Starts ambient background music in the selected mode:
+   * - 'playlist': consecutive loop of the 4 festive MP3 tracks (Burrito -> Feliz Navidad -> All I Want -> Un Año Más)
+   * - 'midi': warm pre-rendered Mexican posada / mariachi stereo AudioBuffer loop
+   */
+  startBackgroundMusic(): void {
+    if (this.muted || this.bgPlaying) return;
+    this.ensureContext();
+    if (this.celSource) {
+      this.stopCelebrationMusic();
+    }
+    this.bgPlaying = true;
+    if (this.bgMusicMode === 'playlist') {
+      this.stopMidiLoop(true);
+      this.playCurrentPlaylistTrack(false);
+    } else {
+      this.pausePlaylistAudio();
+      this.startMidiLoop();
+    }
+  }
+
   stopBackgroundMusic(): void {
     this.bgPlaying = false;
-    if (this.bgStopTimer !== null) {
-      window.clearTimeout(this.bgStopTimer);
-      this.bgStopTimer = null;
-    }
-
-    if (this.ctx && this.bgBus) {
-      const now = this.ctx.currentTime;
-      this.bgBus.gain.cancelScheduledValues(now);
-      this.bgBus.gain.setValueAtTime(this.bgBus.gain.value, now);
-      this.bgBus.gain.linearRampToValueAtTime(0, now + 0.16);
-    }
-
-    if (this.bgSource) {
-      const sourceToStop = this.bgSource;
-      this.bgStopTimer = window.setTimeout(() => {
-        this.bgStopTimer = null;
-        if (!this.bgPlaying && this.bgSource === sourceToStop) {
-          try {
-            sourceToStop.stop();
-          } catch {
-            // Already stopped
-          }
-          try {
-            sourceToStop.disconnect();
-          } catch {
-            // Already disconnected
-          }
-          this.bgSource = null;
-        }
-      }, 210);
-    }
+    this.pausePlaylistAudio();
+    this.stopMidiLoop();
   }
 
   playOutcome(outcome: HitOutcome, power: number): void {
@@ -223,18 +494,48 @@ export class HostAudio {
 
     if (outcome === 'hit') {
       this.playCardboardThwack(ctx, now, power);
+      if (now - this.lastPunchAt >= 0.09) {
+        this.lastPunchAt = now;
+        const rate = 0.94 + Math.random() * 0.14;
+        this.playSfxBuffer(ctx, this.getPunchBuffer(ctx), now, 0.68 + power * 0.20, rate);
+      }
+      if (now >= this.nextVocalAllowedAt) {
+        this.hitsUntilNextVocal -= 1;
+        if (this.hitsUntilNextVocal <= 0) {
+          const useFah = this.hitVocalIndex % 3 === 2;
+          this.hitVocalIndex += 1;
+          this.hitsUntilNextVocal = 2 + Math.floor(Math.random() * 2);
+          this.nextVocalAllowedAt = now + (useFah ? 3.2 : 2.2);
+          const buf = useFah ? this.getFahBuffer(ctx) : this.getOofBuffer(ctx);
+          const rate = useFah ? 0.97 + Math.random() * 0.06 : 0.95 + Math.random() * 0.10;
+          this.playSfxBuffer(ctx, buf, now + 0.08, useFah ? 0.84 : 0.90, rate);
+        }
+      }
       return;
     }
 
     if (outcome === 'critical') {
       this.playCardboardThwack(ctx, now, Math.min(1, power + 0.25));
       this.playBellAccent(ctx, now + 0.03);
+      if (now - this.lastPunchAt >= 0.06) {
+        this.lastPunchAt = now;
+        this.playSfxBuffer(ctx, this.getPunchBuffer(ctx), now, 0.95, 0.95 + Math.random() * 0.09);
+      }
+      if (now >= this.nextVocalAllowedAt) {
+        const useFah = this.critVocalIndex % 2 === 0;
+        this.critVocalIndex += 1;
+        this.hitsUntilNextVocal = 2 + Math.floor(Math.random() * 2);
+        this.nextVocalAllowedAt = now + (useFah ? 3.2 : 2.2);
+        const buf = useFah ? this.getFahBuffer(ctx) : this.getOofBuffer(ctx);
+        this.playSfxBuffer(ctx, buf, now + 0.08, 0.96, useFah ? 1.0 : 0.98);
+      }
       return;
     }
 
     if (outcome === 'break') {
       this.stopBackgroundMusic();
       this.playPinataBreak(ctx, now);
+      this.playSfxBuffer(ctx, this.getKidsYayBuffer(ctx), now + 0.14, 0.96, 1.0);
       this.startCelebrationMusic();
     }
   }

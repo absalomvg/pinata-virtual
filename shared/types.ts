@@ -11,10 +11,28 @@ export type PinataPresetId =
   | 'bluey'
   | 'diablito'
   | 'year2027'
+  | 'champagne_2027'
+  | 'star_2027'
+  | 'top_hat_2027'
   | 'ano_viejo'
   | 'gemini'
   | 'claude_code'
+  | 'codex'
+  | 'cursor'
+  | 'google'
+  | 'grok_bot'
+  | 'muse'
+  | 'deepseek'
+  | 'copilot'
   | 'teddy_bear'
+  | 'labubu'
+  | 'kpop_hunters'
+  | 'unicorn'
+  | 'sailor_moon'
+  | 'anya'
+  | 'hello_kitty'
+  | 'mermaid'
+  | 'chicken_jockey'
   | 'custom';
 
 export type CustomPinataShape = 'drum' | 'silhouette' | 'star_badge' | 'heart';
@@ -248,7 +266,7 @@ export function formatRoomCode(code: string): string {
 export const DEFAULT_YOUTUBE_VIDEO_ID = '4zpwneFV0CQ';
 
 export const DEFAULT_PINATA_CONFIG: PinataConfig = {
-  presetId: 'figma',
+  presetId: 'burrito',
   evasion: 'hard',
   strikeZoneMode: 'classic',
   durability: 'epic',

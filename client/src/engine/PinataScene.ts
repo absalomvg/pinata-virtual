@@ -198,7 +198,7 @@ export class PinataScene {
     this.scene.add(this.swooshMesh);
 
     this.fx = new CelebrationFX(this.scene);
-    this.loadPinata('figma', null);
+    this.loadPinata('burrito', null);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);

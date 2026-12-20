@@ -191,14 +191,20 @@ export class PhysicsRig {
       return [{ x: 0, y: 0.82, radius: 0.78 }];
     }
 
-    // 'triple': 3 small circles arranged in a rotatable triangle with variable separation
-    // inside the central reachable strike area
+    // 'triple': 3 small circles arranged in a rotatable triangle strictly inside the
+    // piñata's actual reachable sway trajectory (resting line y = 0.80, lift y = 0.80..1.30)
     const radius = 0.48;
-    const spread = this.difficulty === 'easy' ? 0.78 : 1.0;
-    const maxAbsX = 1.62 * spread;
-    const minY = 0.38;
-    const maxY = 1.62;
-    const minCenterDist = radius * 2 + 0.1;
+    const maxAbsX =
+      this.difficulty === 'easy'
+        ? 0.94
+        : this.difficulty === 'normal'
+          ? 1.42
+          : this.difficulty === 'hard'
+            ? 1.60
+            : 1.25;
+    const minY = 0.50;
+    const maxY = 1.22;
+    const minCenterDist = radius * 2 + 0.08;
     const minTriangleArea = 0.32;
     const randRange = (min: number, max: number) => min + this.rng() * (max - min);
     const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -221,19 +227,19 @@ export class PhysicsRig {
       return area >= minTriangleArea;
     };
 
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 50; attempt++) {
       const baseAngle = this.rng() * Math.PI * 2;
-      // Variable separation factor between tight and wide triangles
-      const sepScale = randRange(0.76, 1.08);
-      const rx = 1.24 * spread * sepScale;
-      const ry = 0.62 * Math.min(1.04, sepScale);
-      const centerX = randRange(-0.22, 0.22) * spread;
-      const centerY = randRange(0.94, 1.06);
+      // Variable separation factor between tight and wide triangles within reachable reach
+      const sepScale = randRange(0.70, 1.08);
+      const rx = Math.min(maxAbsX * 0.94, maxAbsX * sepScale);
+      const ry = randRange(0.32, 0.38);
+      const centerX = randRange(-0.14, 0.14) * maxAbsX;
+      const centerY = randRange(0.84, 0.88);
 
       const candidate: StrikeZoneCircle[] = [];
       for (let i = 0; i < 3; i++) {
         const theta = baseAngle + (i * Math.PI * 2) / 3 + randRange(-0.28, 0.28);
-        const radialVar = randRange(0.84, 1.14);
+        const radialVar = randRange(0.86, 1.12);
         const cx = clamp(centerX + Math.cos(theta) * rx * radialVar, -maxAbsX, maxAbsX);
         const cy = clamp(centerY + Math.sin(theta) * ry * radialVar, minY, maxY);
         candidate.push({
@@ -248,13 +254,13 @@ export class PhysicsRig {
       }
     }
 
-    // Deterministic fallback: clean rotated triangle guaranteed non-overlapping
+    // Deterministic fallback: clean rotated triangle guaranteed non-overlapping & reachable
     const fallbackAngle = this.rng() * Math.PI * 2;
     return [0, 1, 2].map((i) => {
       const theta = fallbackAngle + (i * Math.PI * 2) / 3;
       return {
-        x: Number(clamp(Math.cos(theta) * 1.12 * spread, -maxAbsX, maxAbsX).toFixed(2)),
-        y: Number(clamp(1.0 + Math.sin(theta) * 0.62, minY, maxY).toFixed(2)),
+        x: Number(clamp(Math.cos(theta) * Math.min(1.06, maxAbsX * 0.92), -maxAbsX, maxAbsX).toFixed(2)),
+        y: Number(clamp(0.86 + Math.sin(theta) * 0.34, minY, maxY).toFixed(2)),
         radius,
       };
     });

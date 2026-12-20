@@ -473,7 +473,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             }`}
             title={
               musicEnabled
-                ? 'Silenciar canción del turno (si ya la escuchas por Meet)'
+                ? 'Silenciar canción del turno (si ya la escuchas en otra pantalla o llamada)'
                 : 'Escuchar canción del turno aquí'
             }
             aria-label={musicEnabled ? 'Silenciar canción del turno' : 'Activar canción del turno'}

@@ -100,4 +100,31 @@ describe('PhysicsRig', () => {
     const maxP = Math.max(...perimeters);
     expect(maxP - minP).toBeGreaterThan(0.5);
   });
+
+  it('activates all 3 triple-mode strike circles as the piñata passes over them across difficulties', () => {
+    for (const difficulty of ['easy', 'normal', 'hard'] as const) {
+      let seed = 42;
+      const rng = () => {
+        seed = (seed * 9301 + 49297) % 233280;
+        return seed / 233280;
+      };
+      const rig = new PhysicsRig({ difficulty, strikeZoneMode: 'triple', rng });
+      const zones = rig.getStrikeZones();
+      expect(zones).toHaveLength(3);
+
+      // Every circle must intersect the resting sway line y = 0.80 so it can always be hit
+      for (const z of zones) {
+        expect(Math.abs(z.y - 0.80)).toBeLessThan(z.radius);
+      }
+
+      const activated = new Set<number>();
+      for (let step = 0; step < 14 * 60; step++) {
+        const pose = rig.step(1 / 60);
+        if (pose.activeZoneIndex !== -1) {
+          activated.add(pose.activeZoneIndex);
+        }
+      }
+      expect(activated.size).toBe(3);
+    }
+  });
 });
