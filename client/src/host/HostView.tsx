@@ -433,10 +433,10 @@ export const HostView: React.FC<HostViewProps> = ({
       stopTurnSongPlayback();
     };
 
-    const onRoundIntroStarted = () => {
+    const onRoundIntroStarted = (payload?: { endsAt?: number }) => {
       audioRef.current?.unlock();
       setAudioUnlocked(true);
-      audioRef.current?.playRoundIntro();
+      audioRef.current?.playRoundIntro(payload?.endsAt);
     };
 
     const onMusicControl = (payload: HostMusicControlPayload) => {

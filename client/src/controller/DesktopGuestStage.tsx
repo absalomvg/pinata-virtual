@@ -354,10 +354,10 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
       lastLoadedPresetKeyRef.current = '';
     };
 
-    const onRoundIntroStarted = () => {
+    const onRoundIntroStarted = (payload?: { endsAt?: number }) => {
       if (soundEnabled && musicEnabled) {
         audioRef.current?.unlock();
-        audioRef.current?.playRoundIntro();
+        audioRef.current?.playRoundIntro(payload?.endsAt);
       }
     };
 

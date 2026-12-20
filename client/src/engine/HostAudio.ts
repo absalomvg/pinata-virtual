@@ -39,6 +39,9 @@ export class HostAudio {
   private oofBuffer: AudioBuffer | null = null;
   private fahBuffer: AudioBuffer | null = null;
   private kidsYayBuffer: AudioBuffer | null = null;
+  private silbatoBuffer: AudioBuffer | null = null;
+  private roundIntroWhistleTimer: number | null = null;
+  private roundIntroWhistleSource: AudioBufferSourceNode | null = null;
   private lastPunchAt = 0;
   private nextVocalAllowedAt = 0;
   private hitsUntilNextVocal = 1;
@@ -167,6 +170,7 @@ export class HostAudio {
       { url: '/sfx/oof.mp3', apply: (b) => { this.oofBuffer = b; } },
       { url: '/sfx/fah.mp3', apply: (b) => { this.fahBuffer = b; } },
       { url: '/sfx/kids-yay.mp3', apply: (b) => { this.kidsYayBuffer = b; } },
+      { url: '/sfx/silbato-intro.mp3', apply: (b) => { this.silbatoBuffer = b; } },
     ];
     for (const slot of slots) {
       void this.loadMp3Buffer(ctx, slot.url).then((buf) => {
@@ -493,13 +497,18 @@ export class HostAudio {
     this.stopMidiLoop();
   }
 
-  /** Plays the trimmed 16s Toro Mambo round intro clip (/sfx/toro-mambo-intro.mp3) */
-  playRoundIntro(): void {
+  /**
+   * Plays the trimmed 16s Toro Mambo round intro clip (/sfx/toro-mambo-intro.mp3)
+   * and triggers the whistle (/sfx/silbato-intro.mp3, 1s clip) in the final 2s before Turn 1 starts.
+   */
+  playRoundIntro(endsAt?: number): void {
     if (this.muted) return;
     if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
-    this.ensureContext();
+    const ctx = this.ensureContext();
     this.stopBackgroundMusic();
     this.stopLocalTurnSong();
+    this.stopRoundIntro();
+
     if (!this.roundIntroAudio) {
       const el = new Audio('/sfx/toro-mambo-intro.mp3');
       el.preload = 'auto';
@@ -516,11 +525,66 @@ export class HostAudio {
     this.roundIntroAudio.play().catch(() => {
       // Ignore autoplay rejection until next user gesture
     });
+
+    const remainingMs =
+      typeof endsAt === 'number' && Number.isFinite(endsAt)
+        ? Math.max(0, endsAt - Date.now())
+        : 16_000;
+    const whistleDelayMs = Math.max(0, remainingMs - 1500);
+
+    this.roundIntroWhistleTimer = window.setTimeout(() => {
+      this.roundIntroWhistleTimer = null;
+      if (this.muted) return;
+      if (this.roundIntroAudio) {
+        this.roundIntroAudio.volume = 0.25;
+      }
+      if (ctx && this.silbatoBuffer) {
+        const dest = this.sfxBus ?? ctx.destination;
+        const src = ctx.createBufferSource();
+        src.buffer = this.silbatoBuffer;
+        const g = this.createSilentGain(ctx);
+        const now = ctx.currentTime;
+        g.gain.setValueAtTime(0.90, now);
+        src.connect(g).connect(dest);
+        src.onended = () => {
+          if (this.roundIntroWhistleSource === src) {
+            this.roundIntroWhistleSource = null;
+          }
+          try {
+            src.disconnect();
+            g.disconnect();
+          } catch {
+            // ignore
+          }
+        };
+        this.roundIntroWhistleSource = src;
+        src.start(now);
+      }
+    }, whistleDelayMs);
   }
 
   stopRoundIntro(): void {
+    if (this.roundIntroWhistleTimer !== null) {
+      window.clearTimeout(this.roundIntroWhistleTimer);
+      this.roundIntroWhistleTimer = null;
+    }
+    if (this.roundIntroWhistleSource) {
+      const src = this.roundIntroWhistleSource;
+      this.roundIntroWhistleSource = null;
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
     if (!this.roundIntroAudio) return;
     this.roundIntroAudio.pause();
+    this.roundIntroAudio.volume = 0.78;
     try {
       this.roundIntroAudio.currentTime = 0;
     } catch {
