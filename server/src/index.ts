@@ -6,11 +6,17 @@ import express from 'express';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import {
+  normalizeRoomCode,
+  type CheckRoomAck,
+  type CloseRoomAck,
   type CreateRoomAck,
+  type CreateRoomPayload,
   type HostSwingEvaluation,
   type JoinPlayerAck,
   type JoinPlayerPayload,
   type PinataConfig,
+  type RejoinHostPayload,
+  type RoomClosedPayload,
   type SwingPayload,
 } from '../../shared/types.js';
 import { RoomManager } from './roomManager.js';
@@ -27,6 +33,53 @@ app.use(express.json({ limit: '8mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'pinata-virtual', timestamp: Date.now() });
+});
+
+const ytMetaCache = new Map<string, { title: string; author: string; thumbnailUrl: string }>();
+const YT_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+app.get('/api/youtube/meta', async (req, res) => {
+  const id = String(req.query.id || '').trim();
+  if (!YT_VIDEO_ID_RE.test(id)) {
+    res.status(400).json({ ok: false, error: 'Invalid YouTube video ID' });
+    return;
+  }
+
+  const cached = ytMetaCache.get(id);
+  if (cached) {
+    res.json({ ok: true, id, ...cached });
+    return;
+  }
+
+  const fallbackThumb = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+  try {
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+      `https://www.youtube.com/watch?v=${id}`,
+    )}&format=json`;
+    const upstream = await fetch(oembedUrl, { signal: AbortSignal.timeout(4500) });
+    if (!upstream.ok) {
+      res.json({ ok: false, id, title: 'Video de YouTube', author: '', thumbnailUrl: fallbackThumb });
+      return;
+    }
+    const data = (await upstream.json()) as {
+      title?: string;
+      author_name?: string;
+      thumbnail_url?: string;
+    };
+    const meta = {
+      title: String(data.title || 'Video de YouTube'),
+      author: String(data.author_name || ''),
+      thumbnailUrl: String(data.thumbnail_url || fallbackThumb),
+    };
+    if (ytMetaCache.size >= 100) {
+      const oldestKey = ytMetaCache.keys().next().value;
+      if (oldestKey) ytMetaCache.delete(oldestKey);
+    }
+    ytMetaCache.set(id, meta);
+    res.json({ ok: true, id, ...meta });
+  } catch {
+    res.json({ ok: false, id, title: 'Video de YouTube', author: '', thumbnailUrl: fallbackThumb });
+  }
 });
 
 app.use('/api/pinata', createStylizeRouter());
@@ -60,23 +113,51 @@ const rooms = new RoomManager({
 });
 
 io.on('connection', (socket) => {
-  socket.on('room:create', (initialConfig: Partial<PinataConfig> | undefined, ack?: (res: CreateRoomAck) => void) => {
-    const state = rooms.createRoom(socket.id, initialConfig);
-    socket.join(state.code);
-    ack?.({ ok: true, roomCode: state.code, state });
+  socket.on('room:check', (rawCode: string, ack?: (res: CheckRoomAck) => void) => {
+    ack?.(rooms.checkRoom(String(rawCode || '')));
   });
 
-  socket.on('room:rejoin_host', (roomCode: string, ack?: (res: CreateRoomAck) => void) => {
-    const state = rooms.rebindHost(roomCode, socket.id);
-    if (!state) {
-      const fresh = rooms.createRoom(socket.id);
-      socket.join(fresh.code);
-      ack?.({ ok: true, roomCode: fresh.code, state: fresh });
+  socket.on('room:create', (payload: CreateRoomPayload | undefined, ack?: (res: CreateRoomAck) => void) => {
+    const { state, hostToken } = rooms.createRoom(socket.id, {
+      title: payload?.title,
+      config: payload?.config,
+    });
+    socket.join(state.code);
+    ack?.({ ok: true, roomCode: state.code, hostToken, state });
+  });
+
+  socket.on('room:rejoin_host', (payload: RejoinHostPayload, ack?: (res: CreateRoomAck) => void) => {
+    const res = rooms.rebindHost(payload?.roomCode ?? '', socket.id, payload?.hostToken ?? '');
+    if (!res.ok) {
+      ack?.({
+        ok: false,
+        reason: res.reason,
+        error:
+          res.reason === 'unauthorized'
+            ? 'Esta sala pertenece a otro anfitrión.'
+            : 'La sala no existe o ya se cerró.',
+      });
       return;
     }
-    socket.join(state.code);
-    ack?.({ ok: true, roomCode: state.code, state });
-    io.to(state.code).emit('room:state', state);
+    socket.join(res.state.code);
+    ack?.({ ok: true, roomCode: res.state.code, hostToken: payload.hostToken, state: res.state });
+    io.to(res.state.code).emit('room:state', res.state);
+  });
+
+  socket.on('room:close', (payload: { roomCode: string }, ack?: (res: CloseRoomAck) => void) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!rooms.isHost(code, socket.id)) {
+      ack?.({ ok: false });
+      return;
+    }
+    const closedPayload: RoomClosedPayload = {
+      roomCode: code,
+      reason: 'El anfitrión cerró la sala.',
+    };
+    io.to(code).emit('room:closed', closedPayload);
+    rooms.closeRoom(code);
+    io.in(code).socketsLeave(code);
+    ack?.({ ok: true });
   });
 
   socket.on('player:join', (payload: JoinPlayerPayload, ack?: (res: JoinPlayerAck) => void) => {
@@ -97,6 +178,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('pinata:update_config', (payload: { roomCode: string; patch: Partial<PinataConfig> }) => {
+    if (!rooms.isHost(payload.roomCode, socket.id)) return;
     const state = rooms.updateConfig(payload.roomCode, payload.patch);
     if (state) {
       io.to(state.code).emit('room:state', state);
@@ -109,13 +191,24 @@ io.on('connection', (socket) => {
       payload: { roomCode: string; playerId: string; swing: SwingPayload },
       ack?: (res: { ok: boolean; reason?: string }) => void,
     ) => {
-      const registered = rooms.registerSwing(payload.roomCode, payload.playerId, payload.swing);
+      const code = normalizeRoomCode(payload.roomCode);
+      if (payload.playerId === 'host-demo') {
+        if (!rooms.isHost(code, socket.id)) {
+          ack?.({ ok: false, reason: 'Solo el anfitrión puede usar el golpe de prueba' });
+          return;
+        }
+      } else if (rooms.getPlayerSocketId(code, payload.playerId) !== socket.id) {
+        ack?.({ ok: false, reason: 'Jugador no autorizado' });
+        return;
+      }
+
+      const registered = rooms.registerSwing(code, payload.playerId, payload.swing);
       if (!registered.ok) {
         ack?.({ ok: false, reason: registered.reason });
         return;
       }
       ack?.({ ok: true });
-      const hostId = rooms.getHostSocketId(payload.roomCode);
+      const hostId = rooms.getHostSocketId(code);
       if (hostId) {
         io.to(hostId).emit('host:evaluate_swing', registered.event);
       }
@@ -123,6 +216,7 @@ io.on('connection', (socket) => {
   );
 
   socket.on('host:swing_evaluated', (payload: { roomCode: string; evaluation: HostSwingEvaluation }) => {
+    if (!rooms.isHost(payload.roomCode, socket.id)) return;
     const resolved = rooms.resolveSwingEvaluation(payload.roomCode, payload.evaluation);
     if (!resolved) return;
 
@@ -132,7 +226,13 @@ io.on('connection', (socket) => {
   });
 
   socket.on('turn:start', (payload: { roomCode: string; durationSec?: number; fromMobile?: boolean }) => {
-    const state = rooms.startTurn(payload.roomCode, payload.durationSec);
+    const code = normalizeRoomCode(payload.roomCode);
+    const allowed =
+      rooms.isHost(code, socket.id) ||
+      (Boolean(payload.fromMobile) && rooms.isActivePlayerSocket(code, socket.id));
+    if (!allowed) return;
+
+    const state = rooms.startTurn(code, payload.durationSec);
     if (state) {
       io.to(state.code).emit('room:state', state);
       if (payload.fromMobile) {
@@ -145,14 +245,21 @@ io.on('connection', (socket) => {
   });
 
   socket.on('player:leave', (payload: { roomCode: string; playerId: string }) => {
-    const state = rooms.removePlayer(payload.roomCode, payload.playerId);
-    socket.leave(payload.roomCode.toUpperCase());
+    const code = normalizeRoomCode(payload.roomCode);
+    const allowed =
+      rooms.getPlayerSocketId(code, payload.playerId) === socket.id ||
+      rooms.isHost(code, socket.id);
+    if (!allowed) return;
+
+    const state = rooms.removePlayer(code, payload.playerId);
+    socket.leave(code);
     if (state) {
       io.to(state.code).emit('room:state', state);
     }
   });
 
   socket.on('turn:update_duration', (payload: { roomCode: string; durationSec: number }) => {
+    if (!rooms.isHost(payload.roomCode, socket.id)) return;
     const state = rooms.updateTurnDuration(payload.roomCode, payload.durationSec);
     if (state) {
       io.to(state.code).emit('room:state', state);
@@ -160,6 +267,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('turn:end', (payload: { roomCode: string; advance?: boolean }) => {
+    if (!rooms.isHost(payload.roomCode, socket.id)) return;
     const state = rooms.endTurn(payload.roomCode, { advance: payload.advance });
     if (state) {
       io.to(state.code).emit('room:state', state);
@@ -167,6 +275,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('turn:select_player', (payload: { roomCode: string; playerId: string }) => {
+    if (!rooms.isHost(payload.roomCode, socket.id)) return;
     const state = rooms.selectPlayer(payload.roomCode, payload.playerId);
     if (state) {
       io.to(state.code).emit('room:state', state);
@@ -174,6 +283,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('turn:remove_player', (payload: { roomCode: string; playerId: string }) => {
+    if (!rooms.isHost(payload.roomCode, socket.id)) return;
     const state = rooms.removePlayer(payload.roomCode, payload.playerId);
     if (state) {
       io.to(state.code).emit('room:state', state);
@@ -181,13 +291,16 @@ io.on('connection', (socket) => {
   });
 
   socket.on('turn:next', (payload: { roomCode: string }) => {
-    const state = rooms.advanceTurn(payload.roomCode);
+    const code = normalizeRoomCode(payload.roomCode);
+    if (!rooms.isHost(code, socket.id) && !rooms.isActivePlayerSocket(code, socket.id)) return;
+    const state = rooms.advanceTurn(code);
     if (state) {
       io.to(state.code).emit('room:state', state);
     }
   });
 
   socket.on('game:restart', (payload: { roomCode: string; configPatch?: Partial<PinataConfig> }) => {
+    if (!rooms.isHost(payload.roomCode, socket.id)) return;
     const state = rooms.restartRound(payload.roomCode, payload.configPatch);
     if (state) {
       io.to(state.code).emit('game:restarted', state);

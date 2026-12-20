@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   Hand,
   LogOut,
@@ -9,6 +10,7 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Users,
   Vibrate,
   Volume2,
   VolumeX,
@@ -17,13 +19,18 @@ import {
 } from 'lucide-react';
 import {
   STICK_COLORS,
+  formatRoomCode,
+  normalizeRoomCode,
+  type CheckRoomAck,
   type FeedbackSound,
   type HitResultPayload,
   type JoinPlayerAck,
+  type RoomClosedPayload,
   type RoomState,
   type SwingPayload,
 } from '../../../shared/types';
 import { getSocket } from '../lib/socket';
+import { LoteriaStickArt, PapelPicadoBanner } from '../components/FestiveDecor';
 import { MobileFeedbackEngine } from './hapticAudio';
 import {
   MobileSensorController,
@@ -34,6 +41,7 @@ import { ScreenWakeLockManager } from './wakeLock';
 
 interface MobileViewProps {
   initialRoomCode: string;
+  onNavigateHome?: () => void;
 }
 
 const SOUND_OPTIONS: Array<{ id: FeedbackSound; label: string; emoji: string }> = [
@@ -42,8 +50,9 @@ const SOUND_OPTIONS: Array<{ id: FeedbackSound; label: string; emoji: string }> 
   { id: 'cowbell', label: 'Cencerro', emoji: '🥁' },
 ];
 
-export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
-  const [roomCode, setRoomCode] = useState(initialRoomCode.toUpperCase());
+export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavigateHome }) => {
+  const [roomCode, setRoomCode] = useState(() => normalizeRoomCode(initialRoomCode).slice(0, 8));
+  const [roomPreview, setRoomPreview] = useState<CheckRoomAck | null>(null);
   const [name, setName] = useState(() => localStorage.getItem('pinata_player_name') || '');
   const [color, setColor] = useState(
     () => localStorage.getItem('pinata_player_color') || STICK_COLORS[Math.floor(Math.random() * STICK_COLORS.length)],
@@ -70,6 +79,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   const sensorRef = useRef<MobileSensorController | null>(null);
   const wakeLockRef = useRef<ScreenWakeLockManager | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const lastSpaceSwingRef = useRef(0);
   const prevIsMyTurnRef = useRef(false);
   const sessionRef = useRef<{
     roomCode: string;
@@ -155,6 +165,67 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
       feedbackRef.current?.playTurnReady();
     }
     prevIsMyTurnRef.current = isMyTurn;
+  }, [isMyTurn]);
+
+  // Live room check preview on the Join screen
+  useEffect(() => {
+    if (playerId && roomState) return;
+    const clean = normalizeRoomCode(roomCode);
+    if (clean.length < 4) {
+      setRoomPreview(null);
+      return;
+    }
+
+    let cancelled = false;
+    const socket = getSocket();
+    const timer = window.setTimeout(() => {
+      if (!socket.connected) socket.connect();
+      const runCheck = () => {
+        socket.emit('room:check', clean, (ack: CheckRoomAck) => {
+          if (!cancelled) {
+            setRoomPreview(ack);
+          }
+        });
+      };
+      if (socket.connected) {
+        runCheck();
+      } else {
+        socket.once('connect', runCheck);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [roomCode, playerId, roomState]);
+
+  // Desktop / Meet-Zoom Spacebar swing handler when it is this player's turn
+  useEffect(() => {
+    if (!isMyTurn) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const now = performance.now();
+      if (now - lastSpaceSwingRef.current < 280) return;
+      lastSpaceSwingRef.current = now;
+      e.preventDefault();
+      feedbackRef.current?.unlock();
+      const power = Number((0.62 + Math.random() * 0.36).toFixed(2));
+      const dirX = Math.random() > 0.5 ? 0.82 : -0.82;
+      sendSwingRef.current({
+        power,
+        dirX,
+        dirY: -0.15,
+        peakOmega: Math.round(power * 620),
+        peakAccel: Number((power * 27).toFixed(1)),
+        source: 'keyboard',
+        timestamp: now,
+      });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [isMyTurn]);
 
   // Socket listeners + automatic resync when phone unlocks / reconnects
@@ -250,12 +321,25 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
       setLastOutcome(null);
     };
 
+    const onRoomClosed = (payload: RoomClosedPayload) => {
+      sessionRef.current = null;
+      void wakeLockRef.current?.disable();
+      sensorRef.current?.stop();
+      setSensorStatus('idle');
+      setPlayerId(null);
+      setRoomState(null);
+      setRoomPreview({ exists: false });
+      setLastOutcome(null);
+      setJoinError(payload?.reason || 'El anfitrión cerró la sala.');
+    };
+
     setSocketConnected(socket.connected);
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('room:state', onRoomState);
     socket.on('pinata:hit_result', onHitResult);
     socket.on('game:restarted', onRestarted);
+    socket.on('room:closed', onRoomClosed);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
@@ -264,6 +348,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
       socket.off('room:state', onRoomState);
       socket.off('pinata:hit_result', onHitResult);
       socket.off('game:restarted', onRestarted);
+      socket.off('room:closed', onRoomClosed);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [playerId, feedbackSound]);
@@ -300,9 +385,9 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanCode = roomCode.trim().toUpperCase();
-    if (cleanCode.length < 3) {
-      setJoinError('Ingresa el código de 4 letras que aparece en pantalla.');
+    const cleanCode = normalizeRoomCode(roomCode);
+    if (cleanCode.length < 4) {
+      setJoinError('Ingresa el PIN de 6 dígitos que aparece en pantalla.');
       return;
     }
 
@@ -407,117 +492,164 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   // ---------------- JOIN SCREEN ----------------
   if (!playerId || !roomState) {
     return (
-      <div className="min-h-dvh w-full bg-gradient-to-b from-[#170c2b] via-[#10091e] to-[#0a0614] text-white flex flex-col justify-between p-5 overflow-y-auto">
-        <div className="max-w-md w-full mx-auto space-y-5 pt-2">
-          <div className="text-center space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-medium text-amber-300">
-              <Smartphone className="w-3.5 h-3.5" />
-              Controlador "Palo de Piñata"
+      <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-y-auto">
+        <PapelPicadoBanner variant="compact" />
+
+        <div className="max-w-md w-full mx-auto space-y-4 px-4 pt-3 pb-7 flex-1 flex flex-col justify-center">
+          {onNavigateHome && (
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              className="self-start inline-flex items-center gap-1.5 text-xs font-extrabold text-[#665249] hover:text-[#261A16] transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Volver al inicio
+            </button>
+          )}
+
+          <div className="text-center space-y-1.5">
+            <div className="kermes-stamp inline-flex items-center gap-1.5 px-3 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-[0.1em]">
+              <Smartphone className="w-3 h-3" />
+              Controlador · El Palo
             </div>
-            <h1 className="text-3xl font-black tracking-tight">
-              ¡Dale a la Piñata! 🪅
+            <h1 className="font-display text-3xl font-black tracking-tight text-[#261A16]">
+              ¡Dale a la Piñata!
             </h1>
-            <p className="text-sm text-white/65">
-              Tu celular se convertirá en el palo de piñata usando el giroscopio.
+            <p className="text-xs text-[#665249] leading-relaxed">
+              Usa el giroscopio en celular, o toca / presiona{' '}
+              <strong className="text-[#261A16]">Espacio</strong> desde tu computadora.
             </p>
           </div>
 
-          <form
-            onSubmit={handleJoin}
-            className="bg-white/[0.06] border border-white/12 rounded-3xl p-5 space-y-4 backdrop-blur-md shadow-2xl"
-          >
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                Código de Sala
-              </label>
-              <input
-                type="text"
-                maxLength={6}
-                value={roomCode}
-                onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                placeholder="ABCD"
-                className="w-full rounded-2xl bg-black/40 border border-white/15 px-4 py-3 text-center text-2xl font-black tracking-[0.35em] uppercase focus:outline-none focus:border-orange-400"
-              />
-            </div>
+          <form onSubmit={handleJoin} className="loteria-card">
+            <div className="loteria-card-inner border-[#1E6FA8] p-4 sm:p-5 space-y-4 relative">
+              <span className="absolute top-2 left-2.5 font-mono text-xs font-bold text-[#261A16]">
+                02
+              </span>
+              <span className="absolute top-2 right-2.5 text-[9px] font-extrabold uppercase tracking-wider text-[#1E6FA8]">
+                Boleto
+              </span>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                Tu Nombre
-              </label>
-              <input
-                type="text"
-                maxLength={18}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ej. Carlos, Sofi..."
-                className="w-full rounded-2xl bg-black/40 border border-white/15 px-4 py-3 text-base font-semibold focus:outline-none focus:border-orange-400"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                Color de tu palo de piñata
-              </label>
-              <div className="flex items-center justify-between gap-2 pt-1">
-                {STICK_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setColor(c)}
-                    style={{ backgroundColor: c }}
-                    className={`w-9 h-9 rounded-full transition-transform ${
-                      color === c ? 'scale-115 ring-3 ring-white shadow-lg' : 'opacity-70'
-                    }`}
-                    aria-label={`Color ${c}`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                Sonido de golpe en tu celular
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {SOUND_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setFeedbackSound(opt.id);
-                      feedbackRef.current?.unlock();
-                      feedbackRef.current?.playHitFeedback('hit', opt.id, 0.85);
-                    }}
-                    className={`rounded-xl px-2 py-2.5 text-xs font-semibold border transition ${
-                      feedbackSound === opt.id
-                        ? 'bg-orange-500/25 border-orange-400 text-white'
-                        : 'bg-white/5 border-white/10 text-white/65'
+              <div className="space-y-1.5 pt-3">
+                <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
+                  PIN de Sala
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={formatRoomCode(roomCode)}
+                  onChange={(e) => {
+                    setRoomCode(normalizeRoomCode(e.target.value).slice(0, 8));
+                    if (joinError) setJoinError(null);
+                  }}
+                  placeholder="482 915"
+                  className="w-full rounded-[4px] bg-white border-2 border-dashed border-[#261A16] px-3 py-2.5 text-center font-mono text-2xl font-bold tracking-[0.18em] text-[#1E6FA8] uppercase focus:outline-none focus:border-solid focus:shadow-[3px_3px_0_#1E6FA8]"
+                />
+                {roomPreview && (
+                  <div
+                    className={`flex items-center justify-center gap-1.5 rounded-[4px] px-3 py-1.5 text-[11px] font-bold border-[1.5px] ${
+                      roomPreview.exists
+                        ? 'bg-[#2A7B4F]/15 border-[#2A7B4F] text-[#1F5F3D]'
+                        : 'bg-[#F08A1A]/20 border-[#F08A1A] text-[#7A3F00]'
                     }`}
                   >
-                    <div className="text-base mb-0.5">{opt.emoji}</div>
-                    {opt.label}
-                  </button>
-                ))}
+                    {roomPreview.exists ? (
+                      <>
+                        <Users className="w-3.5 h-3.5" />
+                        <span>
+                          {roomPreview.title || 'Sala activa'} · {roomPreview.playerCount ?? 0}{' '}
+                          {(roomPreview.playerCount ?? 0) === 1 ? 'conectado' : 'conectados'}
+                        </span>
+                      </>
+                    ) : (
+                      <span>No encontramos una sala activa con ese PIN.</span>
+                    )}
+                  </div>
+                )}
               </div>
+
+              <div className="kermes-perf pt-3 space-y-1.5">
+                <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
+                  Tu Nombre
+                </label>
+                <input
+                  type="text"
+                  maxLength={18}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ej. Carlos, Sofi..."
+                  className="w-full rounded-[4px] bg-white border-2 border-[#261A16] px-3 py-2.5 text-base font-bold text-[#261A16] placeholder:text-[#665249]/45 focus:outline-none focus:shadow-[3px_3px_0_#C82829]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
+                  Ficha / Color de tu palo
+                </label>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  {STICK_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setColor(c)}
+                      style={{ backgroundColor: c }}
+                      className={`frijol w-9 h-7 transition-transform ${
+                        color === c
+                          ? 'scale-120 ring-2 ring-[#261A16] ring-offset-2 ring-offset-[#FBF7EE]'
+                          : 'opacity-75 hover:opacity-100'
+                      }`}
+                      aria-label={`Color ${c}`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
+                  Sonido de golpe en tu celular
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {SOUND_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setFeedbackSound(opt.id);
+                        feedbackRef.current?.unlock();
+                        feedbackRef.current?.playHitFeedback('hit', opt.id, 0.85);
+                      }}
+                      className={`rounded-[4px] px-1.5 py-2 text-[11px] font-extrabold border-[1.5px] transition ${
+                        feedbackSound === opt.id
+                          ? 'bg-[#E5A91A] border-[#261A16] text-[#261A16] shadow-[2px_2px_0_#261A16]'
+                          : 'bg-[#F6ECD6] border-[#261A16]/25 text-[#665249]'
+                      }`}
+                    >
+                      <div className="text-base mb-0.5">{opt.emoji}</div>
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {joinError && (
+                <div className="rounded-[4px] bg-[#C82829]/12 border-2 border-[#C82829] px-3 py-2 text-xs font-bold text-[#9B1C1C]">
+                  {joinError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={joining}
+                className="loteria-btn w-full py-3.5 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#C82829] text-[#FBF7EE] disabled:opacity-50"
+              >
+                {joining ? 'Conectando...' : '¡Tomar el Palo y Activar Giroscopio!'}
+              </button>
             </div>
-
-            {joinError && (
-              <div className="rounded-xl bg-red-500/20 border border-red-400/40 px-3 py-2 text-xs text-red-200">
-                {joinError}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={joining}
-              className="w-full py-4 rounded-2xl font-black text-lg bg-gradient-to-r from-[#F24E1E] via-[#A259FF] to-[#1ABCFE] shadow-lg shadow-purple-500/30 active:scale-[0.98] transition disabled:opacity-50"
-            >
-              {joining ? 'Conectando...' : '¡Tomar el Palo de Piñata y Activar Giroscopio!'}
-            </button>
           </form>
 
-          <div className="flex items-start gap-2.5 rounded-2xl bg-amber-500/10 border border-amber-400/25 p-3 text-xs text-amber-100/90">
-            <ShieldAlert className="w-4 h-4 shrink-0 text-amber-300 mt-0.5" />
+          <div className="flex items-start gap-2.5 rounded-[6px] bg-[#F6ECD6] border-[1.5px] border-[#261A16]/35 p-3 text-xs text-[#261A16]">
+            <ShieldAlert className="w-4 h-4 shrink-0 text-[#C82829] mt-0.5" />
             <span>
               <strong>Tip de fiesta:</strong> Sujeta firme tu celular con la mano al agitarlo para
               no lanzarlo a la pantalla.
@@ -532,18 +664,16 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
   const isBroken = roomState.phase === 'broken';
   const isWinner = isBroken && roomState.stats.breakerPlayerId === playerId;
   const connectedPlayers = roomState.players.filter((p) => p.connected);
+  const frameBorderColor = isBroken
+    ? '#E5A91A'
+    : isMyTurn
+      ? '#C82829'
+      : isSelectedNext
+        ? '#E5A91A'
+        : '#1E6FA8';
 
   return (
-    <div
-      className="relative h-dvh w-full flex flex-col justify-between p-4 overflow-hidden select-none transition-colors duration-300"
-      style={{
-        background: isBroken
-          ? 'radial-gradient(circle at top, #522909, #14091f 75%)'
-          : isMyTurn
-            ? `radial-gradient(circle at top, ${color}55, #120922 72%)`
-            : 'linear-gradient(180deg, #160c28 0%, #0b0615 100%)',
-      }}
-    >
+    <div className="relative h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-hidden select-none">
       {/* Impact flash overlay */}
       {flashColor && (
         <div
@@ -552,296 +682,325 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode }) => {
         />
       )}
 
-      {/* Top bar */}
-      <div className="flex items-center justify-between gap-2 z-10">
-        <div className="flex items-center gap-2 bg-white/10 rounded-full pl-2 pr-3 py-1.5 border border-white/10">
-          <span
-            className="w-3.5 h-3.5 rounded-full shrink-0"
-            style={{ backgroundColor: color }}
-          />
-          <span className="text-xs font-bold truncate max-w-[100px]">{name}</span>
-          <span className="text-[10px] font-mono text-white/50">#{roomState.code}</span>
-          {!socketConnected ? (
-            <WifiOff className="w-3.5 h-3.5 text-red-400 animate-pulse" />
-          ) : wakeLockActive ? (
-            <span title="Pantalla encendida activa">
-              <Sun className="w-3.5 h-3.5 text-amber-300" />
-            </span>
-          ) : null}
-        </div>
+      <PapelPicadoBanner variant="compact" />
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((v) => !v)}
-            className={`p-2 rounded-full border ${
-              soundEnabled
-                ? 'bg-white/12 border-white/20 text-white'
-                : 'bg-black/30 border-white/10 text-white/40'
-            }`}
-            aria-label="Alternar sonido"
+      <div className="flex-1 min-h-0 p-2.5 sm:p-3 flex flex-col">
+        <div className="loteria-card flex-1 min-h-0 flex flex-col max-w-md w-full mx-auto">
+          <div
+            className="loteria-card-inner flex-1 min-h-0 p-3.5 sm:p-4 flex flex-col justify-between gap-2 overflow-y-auto"
+            style={{ borderColor: frameBorderColor }}
           >
-            {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setVibrateEnabled((v) => !v)}
-            className={`p-2 rounded-full border ${
-              vibrateEnabled
-                ? 'bg-white/12 border-white/20 text-white'
-                : 'bg-black/30 border-white/10 text-white/40'
-            }`}
-            aria-label="Alternar vibración"
-          >
-            <Vibrate className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const next: FeedbackSound =
-                feedbackSound === 'boxing_bell'
-                  ? 'party_horn'
-                  : feedbackSound === 'party_horn'
-                    ? 'cowbell'
-                    : 'boxing_bell';
-              setFeedbackSound(next);
-              feedbackRef.current?.unlock();
-              feedbackRef.current?.playHitFeedback('hit', next, 0.85);
-            }}
-            className="px-2.5 py-1.5 rounded-full bg-white/12 border border-white/20 text-[11px] font-semibold flex items-center gap-1"
-          >
-            <Bell className="w-3.5 h-3.5 text-amber-300" />
-            {feedbackSound === 'boxing_bell'
-              ? 'Campana'
-              : feedbackSound === 'party_horn'
-                ? 'Corneta'
-                : 'Cencerro'}
-          </button>
-          <button
-            type="button"
-            onClick={handleLeaveRoom}
-            className="p-2 rounded-full bg-white/10 hover:bg-red-500/30 border border-white/15 text-white/75"
-            aria-label="Salir y volver al inicio"
-            title="Salir y volver al inicio"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Center hero */}
-      <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 my-2 z-10">
-        {isBroken ? (
-          <div className="space-y-3 px-3">
-            <div className="text-6xl animate-bounce">{isWinner ? '🏆' : '🍬'}</div>
-            <h2 className="text-3xl font-black text-amber-300">
-              {isWinner ? '¡TÚ LA ROMPISTE!' : '¡SE ROMPIÓ LA PIÑATA!'}
-            </h2>
-            <p className="text-sm text-white/80">
-              Golpe final por <strong>{roomState.stats.breakerName}</strong>. Espera en esta
-              pantalla para la siguiente piñata.
-            </p>
-          </div>
-        ) : isMyTurn ? (
-          <>
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-400/20 border border-emerald-300/40 text-emerald-200 text-xs font-bold">
-                <Zap className="w-3.5 h-3.5" />
-                ¡ES TU TURNO!
+            {/* Top bar */}
+            <div className="flex items-center justify-between gap-1.5 z-10 border-b-[1.5px] border-[#261A16] pb-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="frijol w-3.5 h-2.5 shrink-0"
+                  style={{ backgroundColor: color }}
+                />
+                <span className="text-xs font-extrabold truncate max-w-[92px] text-[#261A16]">
+                  {name}
+                </span>
+                <span className="text-[10px] font-mono font-bold bg-[#E5A91A] border border-[#261A16] px-1.5 py-0.5 rounded-[3px] shrink-0">
+                  {formatRoomCode(roomState.code)}
+                </span>
+                {!socketConnected ? (
+                  <WifiOff className="w-3.5 h-3.5 text-[#C82829] animate-pulse shrink-0" />
+                ) : wakeLockActive ? (
+                  <span title="Pantalla encendida activa" className="shrink-0">
+                    <Sun className="w-3.5 h-3.5 text-[#F08A1A]" />
+                  </span>
+                ) : null}
               </div>
-              <h2 className="text-3xl font-black tracking-tight">¡DALE, DALE, DALE!</h2>
-              <p className="text-xs text-white/75">
-                {sensorStatus === 'active'
-                  ? 'Agita el celular con fuerza como un palo de piñata hacia la pantalla'
-                  : 'Desliza rápido o toca el botón de abajo para golpear'}
-              </p>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled((v) => !v)}
+                  className={`p-1.5 rounded-[4px] border-[1.5px] border-[#261A16] ${
+                    soundEnabled
+                      ? 'bg-[#F6ECD6] text-[#261A16]'
+                      : 'bg-white text-[#665249]/55'
+                  }`}
+                  aria-label="Alternar sonido"
+                >
+                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVibrateEnabled((v) => !v)}
+                  className={`p-1.5 rounded-[4px] border-[1.5px] border-[#261A16] ${
+                    vibrateEnabled
+                      ? 'bg-[#F6ECD6] text-[#261A16]'
+                      : 'bg-white text-[#665249]/55'
+                  }`}
+                  aria-label="Alternar vibración"
+                >
+                  <Vibrate className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: FeedbackSound =
+                      feedbackSound === 'boxing_bell'
+                        ? 'party_horn'
+                        : feedbackSound === 'party_horn'
+                          ? 'cowbell'
+                          : 'boxing_bell';
+                    setFeedbackSound(next);
+                    feedbackRef.current?.unlock();
+                    feedbackRef.current?.playHitFeedback('hit', next, 0.85);
+                  }}
+                  className="px-2 py-1.5 rounded-[4px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] text-[10px] font-extrabold flex items-center gap-1"
+                >
+                  <Bell className="w-3 h-3 text-[#C82829]" />
+                  {feedbackSound === 'boxing_bell'
+                    ? 'Campana'
+                    : feedbackSound === 'party_horn'
+                      ? 'Corneta'
+                      : 'Cencerro'}
+                </button>
+              </div>
             </div>
 
-            {/* Live song countdown progress bar (or continuous badge) */}
-            {roomState.turnEndsAt !== null ? (
-              <div className="w-full max-w-xs space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-bold">
-                  <span className="inline-flex items-center gap-1.5 text-amber-300">
-                    <Music2 className="w-3.5 h-3.5 animate-pulse" />
-                    ¡Mientras suena la canción!
-                  </span>
-                  {secondsRemaining !== null && (
-                    <span className="font-mono text-white">{secondsRemaining}s</span>
-                  )}
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-black/45 overflow-hidden border border-white/15">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 transition-all duration-200"
-                    style={{ width: `${songProgressPct}%` }}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-400/15 border border-cyan-300/35 text-cyan-200 text-xs font-bold">
-                ♾️ Modo libre · ¡Golpea sin límite hasta romperla!
+            {roomState.title && (
+              <div className="text-center text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#665249] -mt-1">
+                {roomState.title}
               </div>
             )}
 
-            {/* Interactive Swipe/Tap Strike Pad + Live Gyro Gauge */}
-            <div
-              onPointerDown={handlePadPointerDown}
-              onPointerUp={handlePadPointerUp}
-              className="relative w-full max-w-xs aspect-[4/3] rounded-[2rem] bg-white/[0.08] border-2 border-white/25 flex flex-col items-center justify-center gap-2 active:scale-95 transition touch-none shadow-2xl"
-            >
-              <div
-                className="absolute inset-3 rounded-[1.5rem] border border-white/20 animate-pulse-ring pointer-events-none"
-                style={{ borderColor: color }}
-              />
-              <div className="text-5xl">🏏</div>
-              <div className="text-base font-extrabold">
-                {sensorStatus === 'active' ? 'AGITA O DESLIZA AQUÍ' : 'DESLIZA O TOCA PARA PEGAR'}
-              </div>
-              {/* Live gyro activity bar */}
-              <div className="w-40 h-2 rounded-full bg-black/40 overflow-hidden mt-1">
-                <div
-                  className="h-full rounded-full transition-all duration-75"
-                  style={{
-                    width: `${Math.round(Math.max(8, motionLevel * 100))}%`,
-                    backgroundColor: color,
-                  }}
-                />
-              </div>
-              {lastOutcome && (
-                <div
-                  className={`mt-1 text-xs font-black uppercase px-3 py-0.5 rounded-full ${
-                    lastOutcome.outcome === 'miss'
-                      ? 'bg-slate-500/40 text-slate-200'
-                      : lastOutcome.outcome === 'critical'
-                        ? 'bg-orange-500/40 text-amber-200'
-                        : 'bg-emerald-500/35 text-emerald-100'
-                  }`}
-                >
-                  {lastOutcome.outcome === 'miss'
-                    ? '¡Esquivó! Intenta de nuevo'
-                    : lastOutcome.outcome === 'critical'
-                      ? `🔥 ¡CRÍTICO! (${Math.round(lastOutcome.power * 100)}%)`
-                      : `💥 ¡GOLPE! (${Math.round(lastOutcome.power * 100)}%)`}
+            {/* Center hero */}
+            <div className="flex-1 flex flex-col items-center justify-center text-center gap-3.5 my-1 z-10">
+              {isBroken ? (
+                <div className="space-y-3 px-2">
+                  <div className="text-5xl animate-bounce">{isWinner ? '🏆' : '🍬'}</div>
+                  <div className="inline-block px-4 py-1 bg-[#C82829] text-[#FBF7EE] font-display text-2xl font-black uppercase tracking-wider border-[3px] border-double border-[#FBF7EE] outline-2 outline-[#261A16] -rotate-2">
+                    {isWinner ? '¡Tú ganaste!' : '¡Buenas!'}
+                  </div>
+                  <p className="text-sm text-[#665249]">
+                    Golpe final por{' '}
+                    <strong className="text-[#261A16] bg-[#E5A91A]/45 px-1.5 py-0.5 rounded-[3px]">
+                      {roomState.stats.breakerName}
+                    </strong>
+                    . Espera en esta pantalla para la siguiente piñata.
+                  </p>
+                </div>
+              ) : isMyTurn ? (
+                <>
+                  <div className="space-y-1.5">
+                    <div className="kermes-stamp inline-flex items-center gap-1 px-3 py-0.5 bg-[#C82829] text-[#FBF7EE] text-[10px] font-extrabold uppercase tracking-wider">
+                      <Zap className="w-3 h-3" />
+                      ¡Es tu turno!
+                    </div>
+                    <h2 className="font-display text-3xl font-black tracking-tight text-[#261A16] leading-none">
+                      ¡Dale, dale, dale!
+                    </h2>
+                    <p className="text-xs text-[#665249]">
+                      {sensorStatus === 'active'
+                        ? 'Agita el celular con fuerza hacia la pantalla'
+                        : 'Toca, desliza o presiona Espacio para golpear'}
+                    </p>
+                  </div>
+
+                  {/* Live song countdown progress bar (or continuous badge) */}
+                  {roomState.turnEndsAt !== null ? (
+                    <div className="w-full max-w-xs space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-extrabold">
+                        <span className="inline-flex items-center gap-1 text-[#C82829]">
+                          <Music2 className="w-3.5 h-3.5 animate-pulse" />
+                          Mientras suena la canción
+                        </span>
+                        {secondsRemaining !== null && (
+                          <span className="font-mono text-[#261A16]">{secondsRemaining}s</span>
+                        )}
+                      </div>
+                      <div className="w-full h-3 rounded-[3px] bg-[#EFE4CC] overflow-hidden border-2 border-[#261A16]">
+                        <div
+                          className="h-full bg-[#C82829] transition-all duration-200 border-r-2 border-[#261A16]"
+                          style={{ width: `${songProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-[#E3EFF5] border-[1.5px] border-[#1E6FA8] text-[#1E6FA8] text-[11px] font-extrabold">
+                      ♾️ Modo libre · ¡Golpea hasta romperla!
+                    </div>
+                  )}
+
+                  {/* Interactive Swipe/Tap Strike Pad + Live Gyro Gauge */}
+                  <div
+                    onPointerDown={handlePadPointerDown}
+                    onPointerUp={handlePadPointerUp}
+                    className="relative w-full max-w-xs aspect-[4/3] rounded-[8px] bg-[#F6ECD6] border-[2.5px] border-[#261A16] shadow-[inset_0_0_0_3px_#FBF7EE,0_5px_0_#261A16] flex flex-col items-center justify-center gap-1.5 active:translate-y-[3px] active:shadow-[inset_0_0_0_3px_#FBF7EE,0_2px_0_#261A16] transition touch-none cursor-pointer"
+                  >
+                    <div
+                      className="absolute inset-3 rounded-[5px] border-2 border-dashed animate-pulse-ring pointer-events-none"
+                      style={{ borderColor: color }}
+                    />
+                    <LoteriaStickArt className="w-16 h-14" />
+                    <div className="loteria-banner text-sm px-3 py-0.5">
+                      {sensorStatus === 'active'
+                        ? 'Agita o desliza'
+                        : 'Toca o Espacio'}
+                    </div>
+                    {/* Live gyro activity bar */}
+                    <div className="w-36 h-2 rounded-full bg-white border border-[#261A16] overflow-hidden mt-1">
+                      <div
+                        className="h-full transition-all duration-75"
+                        style={{
+                          width: `${Math.round(Math.max(8, motionLevel * 100))}%`,
+                          backgroundColor: color,
+                        }}
+                      />
+                    </div>
+                    {lastOutcome && (
+                      <div
+                        className={`mt-1 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-[3px] border-[1.5px] border-[#261A16] ${
+                          lastOutcome.outcome === 'miss'
+                            ? 'bg-[#E3EFF5] text-[#261A16]'
+                            : lastOutcome.outcome === 'critical'
+                              ? 'bg-[#F08A1A] text-[#261A16]'
+                              : 'bg-[#2A7B4F] text-[#FBF7EE]'
+                        }`}
+                      >
+                        {lastOutcome.outcome === 'miss'
+                          ? '¡Esquivó! Intenta de nuevo'
+                          : lastOutcome.outcome === 'critical'
+                            ? `¡Golpazo! (${Math.round(lastOutcome.power * 100)}%)`
+                            : `¡Golpe! (${Math.round(lastOutcome.power * 100)}%)`}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sensor status banner if HTTPS/permission is missing */}
+                  {sensorStatus !== 'active' && (
+                    <div className="w-full max-w-xs rounded-[5px] bg-[#E5A91A]/25 border-[1.5px] border-[#261A16] px-2.5 py-2 text-[11px] text-[#261A16] flex items-center justify-between gap-2">
+                      <span className="font-semibold text-left leading-tight">
+                        {sensorStatus === 'insecure'
+                          ? 'Giroscopio requiere HTTPS. Usa el panel o Espacio.'
+                          : sensorStatus === 'denied'
+                            ? 'Permiso denegado. Usa el panel o Espacio.'
+                            : 'Giroscopio inactivo. Actívalo o toca arriba.'}
+                      </span>
+                      {sensorStatus !== 'insecure' && (
+                        <button
+                          type="button"
+                          onClick={() => void activateSensors()}
+                          className="loteria-btn shrink-0 px-2.5 py-1 rounded-[4px] bg-[#E5A91A] text-[#261A16] font-extrabold text-[10px] uppercase"
+                        >
+                          Activar
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : isSelectedNext ? (
+                <div className="space-y-3.5 max-w-xs w-full">
+                  <div className="w-20 h-20 rounded-lg bg-[#E5A91A]/35 border-2 border-[#261A16] mx-auto flex items-center justify-center shadow-[3px_3px_0_#261A16] animate-pulse">
+                    <LoteriaStickArt className="w-14 h-12" />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="kermes-stamp inline-block px-2.5 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wider">
+                      ¡Eres el siguiente!
+                    </span>
+                    <h2 className="font-display text-3xl font-black text-[#261A16]">Prepárate</h2>
+                    <p className="text-xs text-[#665249] leading-relaxed">
+                      Tu palo se activará automáticamente cuando inicien tu turno y comience la
+                      canción en la pantalla principal.
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-[#F6ECD6] border border-[#261A16]/35 text-[11px] font-bold text-[#261A16]">
+                    <Music2 className="w-3.5 h-3.5 text-[#C82829]" />
+                    Mantén esta pantalla abierta
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3.5 max-w-xs">
+                  <div className="w-18 h-18 rounded-lg bg-[#E3EFF5] border-2 border-[#1E6FA8] mx-auto flex items-center justify-center">
+                    <Hand className="w-8 h-8 text-[#1E6FA8]" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#1E6FA8]">
+                      En la fila · Posición #{Math.max(1, queuePosition + 1)}
+                    </p>
+                    <h2 className="font-display text-2xl font-black text-[#261A16]">
+                      Espera tu turno
+                    </h2>
+                    <p className="text-xs text-[#665249] leading-relaxed">
+                      {roomState.turnActive ? (
+                        <>
+                          Ahora golpea{' '}
+                          <strong className="text-[#261A16]">
+                            {activePlayerName || 'otro jugador'}
+                          </strong>{' '}
+                          mientras suena la canción.
+                        </>
+                      ) : (
+                        <>
+                          Sigue{' '}
+                          <strong className="text-[#261A16]">
+                            {activePlayerName || 'el primer participante'}
+                          </strong>
+                          . Tu celular vibrará cuando te toque.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-[#F6ECD6] border border-[#261A16]/30 text-[11px] font-bold text-[#261A16]">
+                    <Sparkles className="w-3.5 h-3.5 text-[#F08A1A]" />
+                    Golpes en la sala: <strong className="font-mono">{roomState.totalHitsReceived}</strong>
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Sensor status banner if HTTPS/permission is missing */}
-            {sensorStatus !== 'active' && (
-              <div className="w-full max-w-xs rounded-2xl bg-amber-500/15 border border-amber-400/35 px-3 py-2 text-[11px] text-amber-100 flex items-center justify-between gap-2">
-                <span>
-                  {sensorStatus === 'insecure'
-                    ? 'Giroscopio requiere HTTPS. Usa el panel táctil arriba.'
-                    : sensorStatus === 'denied'
-                      ? 'Permiso de giroscopio denegado. Usa el panel táctil.'
-                      : 'Giroscopio no activo. Toca para activar o usa el panel táctil.'}
-                </span>
-                {sensorStatus !== 'insecure' && (
-                  <button
-                    type="button"
-                    onClick={() => void activateSensors()}
-                    className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-400 text-black font-bold"
-                  >
-                    Activar
-                  </button>
-                )}
-              </div>
-            )}
-          </>
-        ) : isSelectedNext ? (
-          <div className="space-y-4 max-w-xs w-full">
-            <div className="w-20 h-20 rounded-full bg-amber-400/20 border-2 border-amber-300/60 mx-auto flex items-center justify-center text-4xl animate-pulse">
-              🏏
-            </div>
-            <div className="space-y-1.5">
-              <p className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
-                ¡Eres el siguiente!
-              </p>
-              <h2 className="text-3xl font-black">Prepárate 🎵</h2>
-              <p className="text-sm text-white/80 leading-relaxed">
-                Ponte en posición: tu palo de piñata se activará automáticamente cuando inicien tu turno y
-                comience la canción en la pantalla principal.
-              </p>
-            </div>
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 text-xs text-white/80">
-              <Music2 className="w-3.5 h-3.5 text-amber-300" />
-              Sujeta bien tu celular y mantén esta pantalla abierta
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-4 max-w-xs">
-            <div className="w-20 h-20 rounded-full bg-white/10 border border-white/20 mx-auto flex items-center justify-center text-3xl">
-              <Hand className="w-9 h-9 text-purple-300" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-xs font-bold uppercase tracking-widest text-purple-300">
-                Registrado en la lista · Posición #{Math.max(1, queuePosition + 1)}
-              </p>
-              <h2 className="text-2xl font-black">Espera tu turno</h2>
-              <p className="text-sm text-white/70">
-                {roomState.turnActive ? (
-                  <>
-                    Ahora está golpeando <strong>{activePlayerName || 'otro jugador'}</strong>{' '}
-                    mientras suena la canción.
-                  </>
-                ) : (
-                  <>
-                    Sigue <strong>{activePlayerName || 'el primer participante'}</strong>. Tu
-                    celular vibrará cuando te toque.
-                  </>
-                )}
-              </p>
-            </div>
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 text-xs text-white/80">
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              Golpes acertados en la sala: <strong>{roomState.totalHitsReceived}</strong>
-            </div>
-          </div>
-        )}
-      </div>
+            {/* Bottom controls: Sensitivity & Pass Phone */}
+            <div className="space-y-2 z-10 kermes-perf pt-2.5">
+              {isMyTurn && sensorStatus === 'active' && (
+                <div className="flex items-center justify-between bg-[#F6ECD6] border-[1.5px] border-[#261A16]/30 rounded-[4px] px-2.5 py-1.5 text-[11px]">
+                  <span className="text-[#665249] font-bold">Sensibilidad:</span>
+                  <div className="flex gap-1">
+                    {(['soft', 'normal', 'hard'] as SensorSensitivity[]).map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setSensitivity(lvl)}
+                        className={`px-2 py-0.5 rounded-[3px] font-extrabold border transition ${
+                          sensitivity === lvl
+                            ? 'bg-[#261A16] border-[#261A16] text-[#FBF7EE]'
+                            : 'bg-white border-[#261A16]/25 text-[#261A16]'
+                        }`}
+                      >
+                        {lvl === 'soft' ? 'Suave' : lvl === 'normal' ? 'Normal' : 'Fuerte'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-      {/* Bottom controls: Sensitivity & Pass Phone */}
-      <div className="space-y-2 z-10">
-        {isMyTurn && sensorStatus === 'active' && (
-          <div className="flex items-center justify-between bg-white/[0.06] border border-white/10 rounded-2xl px-3 py-2 text-xs">
-            <span className="text-white/65 font-medium">Sensibilidad giroscopio:</span>
-            <div className="flex gap-1">
-              {(['soft', 'normal', 'hard'] as SensorSensitivity[]).map((lvl) => (
+              {isMyTurn && (roomState.config.turnMode === 'pass_phone' || connectedPlayers.length > 1) && (
                 <button
-                  key={lvl}
                   type="button"
-                  onClick={() => setSensitivity(lvl)}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition ${
-                    sensitivity === lvl
-                      ? 'bg-white text-black'
-                      : 'bg-white/10 text-white/70'
-                  }`}
+                  onClick={handlePassTurn}
+                  className="loteria-btn w-full py-2 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-[11px] font-extrabold uppercase tracking-wide flex items-center justify-center gap-1.5"
                 >
-                  {lvl === 'soft' ? 'Suave' : lvl === 'normal' ? 'Normal' : 'Fuerte'}
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {connectedPlayers.length > 1
+                    ? 'Ceder turno al siguiente'
+                    : 'Pasar el teléfono al siguiente'}
                 </button>
-              ))}
+              )}
+
+              <button
+                type="button"
+                onClick={handleLeaveRoom}
+                className="loteria-btn w-full py-2 rounded-[4px] bg-[#F6ECD6] text-[#C82829] text-[11px] font-extrabold uppercase tracking-wide flex items-center justify-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Salir del juego
+              </button>
             </div>
           </div>
-        )}
-
-        {isMyTurn && (roomState.config.turnMode === 'pass_phone' || connectedPlayers.length > 1) && (
-          <button
-            type="button"
-            onClick={handlePassTurn}
-            className="w-full py-2.5 rounded-2xl bg-white/10 border border-white/15 text-xs font-bold text-white/85 flex items-center justify-center gap-2 active:scale-[0.98]"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            {connectedPlayers.length > 1 ? 'Ceder turno al siguiente' : 'Pasar el teléfono al siguiente jugador'}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={handleLeaveRoom}
-          className="w-full py-2.5 rounded-2xl bg-red-500/12 hover:bg-red-500/22 border border-red-400/25 text-xs font-bold text-red-200 flex items-center justify-center gap-2 active:scale-[0.98] transition"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          Salir del juego
-        </button>
+        </div>
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import {
   DEFAULT_PINATA_CONFIG,
+  normalizeRoomCode,
+  type CheckRoomAck,
   type DurabilityPreset,
   type HitOutcome,
   type HitResultPayload,
@@ -12,8 +14,6 @@ import {
   type ServerSwingEvent,
   type SwingPayload,
 } from '../../shared/types.js';
-
-const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 interface PlayerInternal extends PlayerInfo {
   socketId: string | null;
@@ -30,7 +30,9 @@ interface PendingSwing {
 
 interface RoomInternal {
   code: string;
+  title: string;
   hostSocketId: string;
+  hostToken: string;
   phase: 'lobby' | 'playing' | 'broken';
   config: PinataConfig;
   players: PlayerInternal[];
@@ -93,22 +95,31 @@ export class RoomManager {
 
   private generateCode(): string {
     for (let attempt = 0; attempt < 50; attempt++) {
-      let code = '';
-      for (let i = 0; i < 4; i++) {
-        code += ROOM_ALPHABET[Math.floor(this.rng() * ROOM_ALPHABET.length)];
-      }
+      const num = 100000 + Math.floor(this.rng() * 900000);
+      const code = String(Math.min(999999, Math.max(100000, num)));
       if (!this.rooms.has(code)) return code;
     }
-    return crypto.randomBytes(2).toString('hex').toUpperCase();
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const code = String(crypto.randomInt(100000, 1000000));
+      if (!this.rooms.has(code)) return code;
+    }
+    return String(crypto.randomInt(100000, 1000000));
   }
 
-  createRoom(hostSocketId: string, initialConfig?: Partial<PinataConfig>): RoomState {
+  createRoom(
+    hostSocketId: string,
+    options?: { title?: string; config?: Partial<PinataConfig> },
+  ): { state: RoomState; hostToken: string } {
     const code = this.generateCode();
-    const config: PinataConfig = { ...DEFAULT_PINATA_CONFIG, ...initialConfig };
+    const title = (options?.title ?? '').trim().slice(0, 40);
+    const hostToken = crypto.randomBytes(16).toString('hex');
+    const config: PinataConfig = { ...DEFAULT_PINATA_CONFIG, ...options?.config };
     const maxHp = rollDurabilityHp(config.durability, this.rng);
     const room: RoomInternal = {
       code,
+      title,
       hostSocketId,
+      hostToken,
       phase: 'lobby',
       config,
       players: [],
@@ -126,30 +137,70 @@ export class RoomManager {
       lastActivityAt: Date.now(),
     };
     this.rooms.set(code, room);
-    return this.toPublicState(room);
+    return { state: this.toPublicState(room), hostToken };
   }
 
-  getRoomState(code: string): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+  checkRoom(rawCode: string): CheckRoomAck {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.rooms.get(code);
+    if (!room) return { exists: false };
+    return {
+      exists: true,
+      code: room.code,
+      title: room.title,
+      playerCount: room.players.filter((p) => p.connected).length,
+      phase: room.phase,
+    };
+  }
+
+  getRoomState(rawCode: string): RoomState | null {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
     return room ? this.toPublicState(room) : null;
   }
 
-  getHostSocketId(code: string): string | null {
-    return this.rooms.get(code.toUpperCase())?.hostSocketId ?? null;
+  getHostSocketId(rawCode: string): string | null {
+    return this.rooms.get(normalizeRoomCode(rawCode))?.hostSocketId ?? null;
   }
 
-  getPlayerSocketId(code: string, playerId: string): string | null {
-    const room = this.rooms.get(code.toUpperCase());
+  isHost(rawCode: string, socketId: string): boolean {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    return Boolean(room && room.hostSocketId === socketId);
+  }
+
+  isActivePlayerSocket(rawCode: string, socketId: string): boolean {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) return false;
+    const active = room.players[room.activePlayerIndex];
+    return Boolean(active && active.connected && active.socketId === socketId);
+  }
+
+  closeRoom(rawCode: string): boolean {
+    return this.rooms.delete(normalizeRoomCode(rawCode));
+  }
+
+  getPlayerSocketId(rawCode: string, playerId: string): string | null {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
     if (!room) return null;
     return room.players.find((p) => p.id === playerId)?.socketId ?? null;
   }
 
-  rebindHost(code: string, hostSocketId: string): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
-    if (!room) return null;
+  rebindHost(
+    rawCode: string,
+    hostSocketId: string,
+    hostToken: string,
+  ): { ok: true; state: RoomState } | { ok: false; reason: 'not_found' | 'unauthorized' } {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) return { ok: false, reason: 'not_found' };
+
+    const expected = Buffer.from(room.hostToken, 'utf8');
+    const provided = Buffer.from(String(hostToken || ''), 'utf8');
+    if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+      return { ok: false, reason: 'unauthorized' };
+    }
+
     room.hostSocketId = hostSocketId;
     room.lastActivityAt = Date.now();
-    return this.toPublicState(room);
+    return { ok: true, state: this.toPublicState(room) };
   }
 
   joinPlayer(
@@ -159,10 +210,10 @@ export class RoomManager {
     color: string,
     existingPlayerId?: string,
   ): { ok: true; playerId: string; state: RoomState } | { ok: false; error: string } {
-    const code = rawCode.trim().toUpperCase();
+    const code = normalizeRoomCode(rawCode);
     const room = this.rooms.get(code);
     if (!room) {
-      return { ok: false, error: 'Sala no encontrada. Verifica el código o vuelve a escanear el QR.' };
+      return { ok: false, error: 'Sala no encontrada. Verifica el PIN o pide un nuevo link al anfitrión.' };
     }
 
     const cleanName = name.trim().slice(0, 18) || 'Jugador';
@@ -247,7 +298,7 @@ export class RoomManager {
   }
 
   updateConfig(code: string, patch: Partial<PinataConfig>): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room) return null;
 
     const durabilityChanged = patch.durability && patch.durability !== room.config.durability;
@@ -287,7 +338,7 @@ export class RoomManager {
 
   /** Host presses the Start Turn button to launch the song & enable the active player's stick */
   startTurn(code: string, durationSec?: number, now: number = Date.now()): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room || room.phase === 'broken') return null;
 
     // Ensure a connected player is selected
@@ -320,7 +371,7 @@ export class RoomManager {
 
   /** Sync exact YouTube video duration once player metadata resolves */
   updateTurnDuration(code: string, durationSec: number): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room || !room.turnActive || !room.turnStartedAt) return null;
     if (!Number.isFinite(durationSec) || durationSec <= 3) return null;
 
@@ -333,7 +384,7 @@ export class RoomManager {
 
   /** Called when the YouTube song finishes or the Host manually ends/skips the turn */
   endTurn(code: string, options?: { advance?: boolean }): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room || room.phase === 'broken') return null;
 
     this.stopTurnInternal(room);
@@ -345,7 +396,7 @@ export class RoomManager {
   }
 
   selectPlayer(code: string, playerId: string): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room) return null;
     const idx = room.players.findIndex((p) => p.id === playerId && p.connected);
     if (idx === -1) return null;
@@ -358,7 +409,7 @@ export class RoomManager {
   }
 
   removePlayer(code: string, playerId: string): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room) return null;
     const idx = room.players.findIndex((p) => p.id === playerId);
     if (idx === -1) return null;
@@ -389,7 +440,7 @@ export class RoomManager {
     playerId: string,
     swing: SwingPayload,
   ): { ok: true; event: ServerSwingEvent } | { ok: false; reason: string } {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room) return { ok: false, reason: 'Sala inexistente' };
     if (room.phase === 'broken') return { ok: false, reason: 'La piñata ya se rompió' };
 
@@ -450,7 +501,7 @@ export class RoomManager {
     code: string,
     evaluation: HostSwingEvaluation,
   ): { result: HitResultPayload; state: RoomState } | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room) return null;
 
     const pending = room.pendingSwings.get(evaluation.swingId);
@@ -539,7 +590,7 @@ export class RoomManager {
   }
 
   restartRound(code: string, configPatch?: Partial<PinataConfig>): RoomState | null {
-    const room = this.rooms.get(code.toUpperCase());
+    const room = this.rooms.get(normalizeRoomCode(code));
     if (!room) return null;
 
     if (configPatch) {
@@ -642,6 +693,7 @@ export class RoomManager {
     const activePlayerId = active && active.connected ? active.id : null;
     return {
       code: room.code,
+      title: room.title,
       phase: room.phase,
       config: room.config,
       players: room.players.map(({ socketId: _s, ...pub }) => pub),

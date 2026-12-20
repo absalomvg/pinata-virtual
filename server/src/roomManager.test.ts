@@ -20,12 +20,17 @@ describe('RoomManager', () => {
   it('registers participant roster, activates turns via button for song duration, and breaks cleanly', () => {
     // Deterministic rng=0 -> quick HP = 9
     const manager = new RoomManager({ rng: () => 0 });
-    const created = manager.createRoom('host-1', {
-      durability: 'quick',
-      turnMode: 'queue',
+    const { state: created } = manager.createRoom('host-1', {
+      title: 'Posada Demo',
+      config: {
+        durability: 'quick',
+        turnMode: 'queue',
+      },
     });
 
     expect(created.phase).toBe('lobby');
+    expect(created.title).toBe('Posada Demo');
+    expect(created.code).toMatch(/^\d{6}$/);
     expect(created.config.presetId).toBe('figma');
     expect(created.config.turnYoutubeVideoId).toBe('4zpwneFV0CQ');
     expect(created.turnActive).toBe(false);
@@ -141,7 +146,7 @@ describe('RoomManager', () => {
 
   it('restores a player cleanly after screen-lock disconnect and reconnect', () => {
     const manager = new RoomManager({ rng: () => 0 });
-    const created = manager.createRoom('host-1');
+    const { state: created } = manager.createRoom('host-1');
     const joined = manager.joinPlayer(created.code, 'sock-a', 'Carlos', '#F24E1E');
     expect(joined.ok).toBe(true);
     if (!joined.ok) return;
@@ -179,5 +184,75 @@ describe('RoomManager', () => {
       timestamp: 1000,
     });
     expect(swing.ok).toBe(true);
+  });
+
+  it('generates 6-digit PINs, normalizes spaces, and isolates simultaneous rooms', () => {
+    let tick = 0;
+    const manager = new RoomManager({
+      rng: () => {
+        tick += 0.17;
+        return tick % 1;
+      },
+    });
+
+    const roomA = manager.createRoom('host-a', { title: 'Sala A', config: { durability: 'quick' } });
+    const roomB = manager.createRoom('host-b', { title: 'Sala B', config: { durability: 'epic' } });
+
+    expect(roomA.state.code).toMatch(/^\d{6}$/);
+    expect(roomB.state.code).toMatch(/^\d{6}$/);
+    expect(roomA.state.code).not.toBe(roomB.state.code);
+
+    const spacedPinA = `${roomA.state.code.slice(0, 3)} ${roomA.state.code.slice(3)}`;
+    expect(manager.getRoomState(spacedPinA)?.title).toBe('Sala A');
+
+    const pA = manager.joinPlayer(spacedPinA, 'sock-a1', 'Sofi', '#F24E1E');
+    const pB = manager.joinPlayer(roomB.state.code, 'sock-b1', 'Mateo', '#1ABCFE');
+    expect(pA.ok && pB.ok).toBe(true);
+    if (!pA.ok || !pB.ok) return;
+
+    expect(manager.getRoomState(roomA.state.code)?.players.map((p) => p.name)).toEqual(['Sofi']);
+    expect(manager.getRoomState(roomB.state.code)?.players.map((p) => p.name)).toEqual(['Mateo']);
+    expect(manager.isHost(roomA.state.code, 'host-a')).toBe(true);
+    expect(manager.isHost(roomA.state.code, 'host-b')).toBe(false);
+    expect(manager.isActivePlayerSocket(roomA.state.code, 'sock-a1')).toBe(true);
+    expect(manager.isActivePlayerSocket(roomA.state.code, 'sock-b1')).toBe(false);
+  });
+
+  it('validates hostToken on rebindHost and does not leak hostToken in public RoomState', () => {
+    const manager = new RoomManager({ rng: () => 0.25 });
+    const { state, hostToken } = manager.createRoom('host-1', { title: 'Privada' });
+
+    expect('hostToken' in state).toBe(false);
+
+    const wrong = manager.rebindHost(state.code, 'host-2', 'wrong-token');
+    expect(wrong).toEqual({ ok: false, reason: 'unauthorized' });
+
+    const missing = manager.rebindHost('999999', 'host-2', hostToken);
+    expect(missing).toEqual({ ok: false, reason: 'not_found' });
+
+    const ok = manager.rebindHost(state.code, 'host-2', hostToken);
+    expect(ok.ok).toBe(true);
+    expect(manager.isHost(state.code, 'host-1')).toBe(false);
+    expect(manager.isHost(state.code, 'host-2')).toBe(true);
+  });
+
+  it('supports checkRoom and deletes all room state on closeRoom', () => {
+    const manager = new RoomManager({ rng: () => 0.4 });
+    const { state } = manager.createRoom('host-1', { title: 'Viernes' });
+    manager.joinPlayer(state.code, 'sock-1', 'Valeria', '#A259FF');
+
+    const spaced = `${state.code.slice(0, 3)} ${state.code.slice(3)}`;
+    expect(manager.checkRoom(spaced)).toEqual({
+      exists: true,
+      code: state.code,
+      title: 'Viernes',
+      playerCount: 1,
+      phase: 'playing',
+    });
+
+    expect(manager.closeRoom(spaced)).toBe(true);
+    expect(manager.closeRoom(spaced)).toBe(false);
+    expect(manager.checkRoom(state.code)).toEqual({ exists: false });
+    expect(manager.getRoomState(state.code)).toBeNull();
   });
 });

@@ -1,4 +1,18 @@
-export type PinataPresetId = 'figma' | 'star7' | 'burrito' | 'taco' | 'heart' | 'custom';
+export type PinataPresetId =
+  | 'figma'
+  | 'star7'
+  | 'burrito'
+  | 'taco'
+  | 'heart'
+  | 'luchador'
+  | 'dragon'
+  | 'grinch'
+  | 'spiderman'
+  | 'bluey'
+  | 'diablito'
+  | 'year2027'
+  | 'ano_viejo'
+  | 'custom';
 
 export type CustomPinataShape = 'drum' | 'silhouette' | 'star_badge' | 'heart';
 
@@ -73,6 +87,7 @@ export interface RoundStats {
 
 export interface RoomState {
   code: string;
+  title: string;
   phase: GamePhase;
   config: PinataConfig;
   players: PlayerInfo[];
@@ -153,10 +168,52 @@ export interface JoinPlayerAck {
   state?: RoomState;
 }
 
+export interface CreateRoomPayload {
+  title?: string;
+  config?: Partial<PinataConfig>;
+}
+
+export interface RejoinHostPayload {
+  roomCode: string;
+  hostToken: string;
+}
+
 export interface CreateRoomAck {
   ok: boolean;
   roomCode?: string;
+  hostToken?: string;
   state?: RoomState;
+  error?: string;
+  reason?: 'not_found' | 'unauthorized';
+}
+
+export interface CheckRoomAck {
+  exists: boolean;
+  code?: string;
+  title?: string;
+  playerCount?: number;
+  phase?: GamePhase;
+}
+
+export interface CloseRoomAck {
+  ok: boolean;
+}
+
+export interface RoomClosedPayload {
+  roomCode: string;
+  reason: string;
+}
+
+export function normalizeRoomCode(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+}
+
+export function formatRoomCode(code: string): string {
+  const clean = normalizeRoomCode(code);
+  if (/^\d{6}$/.test(clean)) {
+    return `${clean.slice(0, 3)} ${clean.slice(3)}`;
+  }
+  return clean;
 }
 
 export const DEFAULT_YOUTUBE_VIDEO_ID = '4zpwneFV0CQ';
@@ -177,11 +234,11 @@ export const DEFAULT_PINATA_CONFIG: PinataConfig = {
 };
 
 export const STICK_COLORS = [
-  '#F24E1E', // Figma Orange
-  '#A259FF', // Figma Purple
-  '#1ABCFE', // Figma Blue
-  '#0ACF83', // Figma Green
-  '#FF7262', // Figma Coral
-  '#FACC15', // Fiesta Yellow
-  '#EC4899', // Mexican Pink
+  '#C82829', // Carmín Lotería
+  '#D91E63', // Bugambilia
+  '#1E6FA8', // Azul Lotería
+  '#2A7B4F', // Verde Hoja
+  '#F08A1A', // Cempasúchil
+  '#E5A91A', // Maíz
+  '#7B3FA0', // Papel Morado
 ];

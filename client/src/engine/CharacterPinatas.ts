@@ -1,0 +1,1501 @@
+import * as THREE from 'three';
+import { getCrepeMaterial } from './CrepeTexture';
+import {
+  createCardboardStump,
+  createDamageOverlay,
+  createPaintedCrepeMaterial,
+  createPerimeterFringes,
+  createStreamerCluster,
+  createVHarness,
+  finalizePinata,
+  type BuiltPinata,
+  type DetachablePart,
+  type PeelableFringePool,
+  type StreamerRibbon,
+} from './pinataHelpers';
+
+function scaleGeometryUVs(geom: THREE.BufferGeometry, factorX = 0.5, factorY = 0.5): void {
+  const uv = geom.attributes.uv as THREE.BufferAttribute | undefined;
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * factorX, uv.getY(i) * factorY);
+  }
+  uv.needsUpdate = true;
+}
+
+function makeRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
+  const s = new THREE.Shape();
+  const hw = w / 2;
+  const hh = h / 2;
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
+/* ============================================================================
+   1. LUCHADOR — Masked Mexican Lucha Libre Wrestler
+============================================================================ */
+export function buildLuchadorPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#1E4E8C', '#C82829', '#E5A91A', '#FBF7EE'];
+  const blueMat = getCrepeMaterial(['#1E4E8C', '#1D4ED8'], { rows: 14, seed: 1101 });
+  const redMat = getCrepeMaterial(['#C82829', '#DC2626'], { rows: 12, seed: 1102 });
+  const goldMat = getCrepeMaterial(['#E5A91A', '#FACC15'], { rows: 10, metallic: true, seed: 1103 });
+  const skinMat = getCrepeMaterial(['#D89C74'], { rows: 10, seed: 1104 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#FBF7EE', roughness: 0.5 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1A1110', roughness: 0.35 });
+
+  const detachableParts: DetachablePart[] = [];
+  const fringePools: PeelableFringePool[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Muscular Torso
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.52, 1.05, 18), blueMat);
+  torso.position.set(0, -0.32, 0);
+  torso.scale.set(1.08, 1, 0.72);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#1E4E8C', detached: false });
+
+  // Red Trunks + Gold Championship Belt
+  const trunks = new THREE.Mesh(new THREE.CylinderGeometry(0.53, 0.48, 0.44, 18), redMat);
+  trunks.position.set(0, -0.84, 0);
+  trunks.scale.set(1.08, 1, 0.72);
+  trunks.castShadow = true;
+  bodyGroup.add(trunks);
+
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.16, 0.78), goldMat);
+  belt.position.set(0, -0.66, 0);
+  bodyGroup.add(belt);
+  const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), goldMat);
+  buckle.position.set(0, -0.66, 0.42);
+  buckle.scale.set(1.25, 0.85, 0.45);
+  bodyGroup.add(buckle);
+
+  // Flowing Crimson Cape (detaches stage 1)
+  const capeShape = new THREE.Shape();
+  capeShape.moveTo(-0.56, 0.2);
+  capeShape.lineTo(0.56, 0.2);
+  capeShape.lineTo(0.95, -1.25);
+  capeShape.quadraticCurveTo(0, -1.08, -0.95, -1.25);
+  capeShape.closePath();
+  const capeGeom = new THREE.ExtrudeGeometry(capeShape, { depth: 0.08, bevelEnabled: false });
+  scaleGeometryUVs(capeGeom, 0.5, 0.5);
+  const cape = new THREE.Mesh(capeGeom, redMat);
+  cape.position.set(0, -0.02, -0.48);
+  cape.castShadow = true;
+  bodyGroup.add(cape);
+  detachableParts.push({ mesh: cape, detachAtStage: 1, color: '#C82829', detached: false });
+
+  // Head + Iconic Lucha Libre Mask
+  const headGrp = new THREE.Group();
+  headGrp.position.set(0, 0.72, 0.02);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.58, 22, 18), blueMat);
+  head.scale.set(0.96, 1.1, 0.9);
+  head.castShadow = true;
+  headGrp.add(head);
+
+  // Crimson center mask stripe & gold forehead crest
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.18, 0.98), redMat);
+  stripe.position.set(0, 0.04, 0.05);
+  headGrp.add(stripe);
+
+  const crest = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 4), goldMat);
+  crest.position.set(0, 0.34, 0.49);
+  crest.rotation.x = 0.25;
+  crest.scale.set(1, 1, 0.4);
+  headGrp.add(crest);
+
+  // Winged gold eye trims + almond white eyes + pupils
+  for (const sx of [-1, 1]) {
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.042, 8, 16), goldMat);
+    trim.position.set(sx * 0.22, 0.08, 0.45);
+    trim.scale.set(1.18, 0.78, 0.6);
+    trim.rotation.z = sx * -0.18;
+    headGrp.add(trim);
+
+    const eye = new THREE.Mesh(new THREE.CircleGeometry(0.13, 14), skinMat);
+    eye.position.set(sx * 0.22, 0.08, 0.48);
+    eye.scale.set(1.15, 0.74, 1);
+    eye.rotation.z = sx * -0.18;
+    headGrp.add(eye);
+
+    const sclera = new THREE.Mesh(new THREE.CircleGeometry(0.085, 12), whiteMat);
+    sclera.position.set(sx * 0.22, 0.08, 0.49);
+    headGrp.add(sclera);
+
+    const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.042, 10), darkMat);
+    pupil.position.set(sx * 0.22, 0.08, 0.5);
+    headGrp.add(pupil);
+  }
+
+  // Chin/mouth opening
+  const mouthTrim = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.035, 8, 16), redMat);
+  mouthTrim.position.set(0, -0.24, 0.46);
+  mouthTrim.scale.set(1.3, 0.7, 0.5);
+  headGrp.add(mouthTrim);
+
+  const mouth = new THREE.Mesh(new THREE.CircleGeometry(0.13, 14), skinMat);
+  mouth.position.set(0, -0.24, 0.48);
+  mouth.scale.set(1.3, 0.7, 1);
+  headGrp.add(mouth);
+
+  const grin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.02), whiteMat);
+  grin.position.set(0, -0.24, 0.5);
+  headGrp.add(grin);
+
+  bodyGroup.add(headGrp);
+  detachableParts.push({ mesh: headGrp, detachAtStage: 4, color: '#1E4E8C', detached: false });
+
+  // Muscular Arms (Left detaches stage 2, Right stage 3)
+  [-1, 1].forEach((sx, idx) => {
+    const armGrp = new THREE.Group();
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), skinMat);
+    shoulder.position.set(sx * 0.84, 0.02, 0);
+    armGrp.add(shoulder);
+
+    const bicep = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.44, 8, 12), skinMat);
+    bicep.position.set(sx * 1.05, 0.22, 0.06);
+    bicep.rotation.z = sx * -0.95;
+    bicep.castShadow = true;
+    armGrp.add(bicep);
+
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.16, 12), goldMat);
+    band.position.set(sx * 1.24, 0.42, 0.08);
+    band.rotation.z = sx * 0.25;
+    armGrp.add(band);
+
+    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), redMat);
+    fist.position.set(sx * 1.28, 0.58, 0.1);
+    armGrp.add(fist);
+
+    bodyGroup.add(armGrp);
+
+    const stump = createCardboardStump(0.26, true, palette);
+    stump.position.set(sx * 0.72, 0.02, 0.05);
+    stump.rotation.y = sx * Math.PI * 0.45;
+    bodyGroup.add(stump);
+
+    detachableParts.push({
+      mesh: armGrp,
+      detachAtStage: idx === 0 ? 2 : 3,
+      stumpMesh: stump,
+      color: '#D89C74',
+      detached: false,
+    });
+  });
+
+  // Boots / lower streamers
+  [-0.3, 0.3].forEach((bx) => {
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.32, 8, 12), skinMat);
+    leg.position.set(bx, -1.16, 0);
+    bodyGroup.add(leg);
+    const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.28, 12), redMat);
+    boot.position.set(bx, -1.36, 0.05);
+    bodyGroup.add(boot);
+  });
+
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.48, 0),
+    palette,
+    8,
+    [0.75, 1.15],
+    0.48,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.68;
+  root.add(createVHarness(-0.34, 0.34, 1.18, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.95, 0.54, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    fringePools,
+    palette,
+    1.5,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   2. DRAGÓN — Emerald & Gold Fiesta Dragon
+============================================================================ */
+export function buildDragonPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#1E7A4C', '#C82829', '#E5A91A', '#F08A1A'];
+  const greenMat = getCrepeMaterial(['#1E7A4C', '#2A7B4F'], { rows: 16, seed: 1201 });
+  const bellyMat = getCrepeMaterial(['#E5A91A', '#FACC15'], { rows: 12, seed: 1202 });
+  const wingMat = getCrepeMaterial(['#C82829', '#F08A1A'], { rows: 12, seed: 1203 });
+  const hornMat = getCrepeMaterial(['#E5A91A'], { rows: 8, metallic: true, seed: 1204 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#140c10', roughness: 0.25 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#FBF7EE', roughness: 0.4 });
+  const amberEyeMat = new THREE.MeshStandardMaterial({
+    color: '#FACC15',
+    emissive: '#F08A1A',
+    emissiveIntensity: 0.28,
+    roughness: 0.25,
+  });
+
+  const detachableParts: DetachablePart[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Body / Belly
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.58, 0.72, 12, 20), greenMat);
+  torso.position.set(0, -0.35, 0);
+  torso.scale.set(1.04, 1, 0.9);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#1E7A4C', detached: false });
+
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.49, 16, 14), bellyMat);
+  belly.position.set(0, -0.4, 0.28);
+  belly.scale.set(0.86, 1.15, 0.55);
+  bodyGroup.add(belly);
+
+  // Ridged golden belly stripes
+  for (let i = 0; i < 4; i++) {
+    const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.32 - i * 0.02, 0.032, 6, 16, Math.PI), hornMat);
+    ridge.position.set(0, -0.15 - i * 0.2, 0.34);
+    ridge.rotation.x = Math.PI;
+    ridge.scale.set(1.1, 0.45, 0.8);
+    bodyGroup.add(ridge);
+  }
+
+  // Head + Snout
+  const headGrp = new THREE.Group();
+  headGrp.position.set(0, 0.62, 0.08);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.56, 20, 16), greenMat);
+  skull.scale.set(1.05, 0.94, 0.95);
+  skull.castShadow = true;
+  headGrp.add(skull);
+
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.38, 0.56), greenMat);
+  snout.position.set(0, -0.12, 0.44);
+  headGrp.add(snout);
+
+  // Nostrils + Fangs
+  for (const sx of [-0.18, 0.18]) {
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), darkMat);
+    nostril.position.set(sx, 0.02, 0.72);
+    headGrp.add(nostril);
+
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 8), whiteMat);
+    fang.position.set(sx * 1.15, -0.34, 0.62);
+    fang.rotation.x = Math.PI;
+    headGrp.add(fang);
+
+    // Eyes + brows
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 12), amberEyeMat);
+    eye.position.set(sx * 1.45, 0.18, 0.42);
+    headGrp.add(eye);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), darkMat);
+    pupil.position.set(sx * 1.48, 0.18, 0.52);
+    pupil.scale.set(0.55, 1.1, 0.6);
+    headGrp.add(pupil);
+
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.16), hornMat);
+    brow.position.set(sx * 1.45, 0.34, 0.4);
+    brow.rotation.z = sx * 0.32;
+    headGrp.add(brow);
+  }
+
+  // Crimson dorsal spikes on top
+  for (let i = 0; i < 3; i++) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.3, 6), wingMat);
+    spike.position.set(0, 0.55 - i * 0.14, 0.08 - i * 0.25);
+    spike.rotation.x = -0.35 - i * 0.3;
+    headGrp.add(spike);
+  }
+  bodyGroup.add(headGrp);
+  detachableParts.push({ mesh: headGrp, detachAtStage: 4, color: '#1E7A4C', detached: false });
+
+  // Twin curved Golden Horns (detach stage 1)
+  const hornsGrp = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.58, 10), hornMat);
+    horn.position.set(sx * 0.38, 1.18, -0.02);
+    horn.rotation.z = sx * -0.42;
+    horn.rotation.x = -0.25;
+    horn.castShadow = true;
+    hornsGrp.add(horn);
+  }
+  bodyGroup.add(hornsGrp);
+  detachableParts.push({ mesh: hornsGrp, detachAtStage: 1, color: '#E5A91A', detached: false });
+
+  // Bat Wings (Left stage 2, Right stage 3)
+  [-1, 1].forEach((sx, idx) => {
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 0.1);
+    wingShape.lineTo(sx * 0.96, 0.65);
+    wingShape.lineTo(sx * 0.85, 0.1);
+    wingShape.quadraticCurveTo(sx * 0.62, 0.15, sx * 0.56, -0.28);
+    wingShape.quadraticCurveTo(sx * 0.34, -0.1, sx * 0.24, -0.45);
+    wingShape.lineTo(0, -0.35);
+    wingShape.closePath();
+
+    const wingGeom = new THREE.ExtrudeGeometry(wingShape, {
+      depth: 0.1,
+      bevelEnabled: true,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
+    });
+    scaleGeometryUVs(wingGeom, 0.5, 0.5);
+    const wing = new THREE.Mesh(wingGeom, wingMat);
+    wing.position.set(sx * 0.44, -0.04, -0.26);
+    wing.rotation.y = sx * -0.25;
+    wing.castShadow = true;
+    bodyGroup.add(wing);
+
+    const stump = createCardboardStump(0.28, true, palette);
+    stump.position.set(sx * 0.52, -0.05, -0.08);
+    stump.rotation.y = sx * Math.PI * 0.5;
+    bodyGroup.add(stump);
+
+    detachableParts.push({
+      mesh: wing,
+      detachAtStage: idx === 0 ? 2 : 3,
+      stumpMesh: stump,
+      color: '#C82829',
+      detached: false,
+    });
+  });
+
+  // Clawed feet
+  for (const sx of [-0.36, 0.36]) {
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.42), greenMat);
+    foot.position.set(sx, -1.12, 0.1);
+    bodyGroup.add(foot);
+    for (const cx of [-0.09, 0, 0.09]) {
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 6), hornMat);
+      claw.position.set(sx + cx, -1.18, 0.34);
+      claw.rotation.x = Math.PI / 2;
+      bodyGroup.add(claw);
+    }
+  }
+
+  // Fiery flame streamers
+  const flames = createStreamerCluster(
+    new THREE.Vector3(0, -1.24, 0),
+    ['#C82829', '#F08A1A', '#E5A91A', '#FACC15'],
+    8,
+    [0.85, 1.3],
+    0.45,
+  );
+  bodyGroup.add(flames.group);
+  streamers.push(...flames.ribbons);
+
+  const ropeAttachY = 1.64;
+  root.add(createVHarness(-0.34, 0.34, 1.05, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.88, 0.56, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    [],
+    palette,
+    1.52,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   3. GRINCH — Mischievous Holiday Grinch Piñata
+============================================================================ */
+export function buildGrinchPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#6AB023', '#C82829', '#FBF7EE', '#261A16'];
+  const limeMat = getCrepeMaterial(['#6AB023', '#84CC16'], { rows: 16, seed: 1301 });
+  const darkGreenMat = getCrepeMaterial(['#3F6212'], { rows: 10, seed: 1302 });
+  const redMat = getCrepeMaterial(['#C82829', '#DC2626'], { rows: 14, seed: 1303 });
+  const whiteMat = getCrepeMaterial(['#FBF7EE', '#F4ECE1'], { rows: 12, seed: 1304 });
+  const beltMat = new THREE.MeshStandardMaterial({ color: '#1F1816', roughness: 0.5 });
+  const yellowEyeMat = new THREE.MeshStandardMaterial({ color: '#FACC15', roughness: 0.25 });
+  const goldMat = getCrepeMaterial(['#E5A91A'], { rows: 8, metallic: true, seed: 1305 });
+
+  const detachableParts: DetachablePart[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Santa Coat Torso
+  const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.72, 1.05, 18), redMat);
+  coat.position.set(0, -0.58, 0);
+  coat.castShadow = true;
+  bodyGroup.add(coat);
+  detachableParts.push({ mesh: coat, detachAtStage: 4, color: '#C82829', detached: false });
+
+  // White fur coat trim (bottom + center)
+  const trimBottom = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.11, 10, 22), whiteMat);
+  trimBottom.rotation.x = Math.PI / 2;
+  trimBottom.position.set(0, -1.06, 0);
+  bodyGroup.add(trimBottom);
+
+  const trimCenter = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.96, 0.18), whiteMat);
+  trimCenter.position.set(0, -0.56, 0.56);
+  bodyGroup.add(trimCenter);
+
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.65, 0.18, 20), beltMat);
+  belt.position.set(0, -0.76, 0);
+  bodyGroup.add(belt);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.12), goldMat);
+  buckle.position.set(0, -0.76, 0.64);
+  bodyGroup.add(buckle);
+
+  // Pear-shaped Grinch Head
+  const headGrp = new THREE.Group();
+  headGrp.position.set(0, 0.44, 0.04);
+
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.62, 22, 18), limeMat);
+  jaw.scale.set(1.06, 0.88, 0.88);
+  jaw.position.set(0, -0.06, 0);
+  jaw.castShadow = true;
+  headGrp.add(jaw);
+
+  const forehead = new THREE.Mesh(new THREE.SphereGeometry(0.46, 18, 16), limeMat);
+  forehead.position.set(0, 0.42, -0.02);
+  forehead.scale.set(0.95, 1.05, 0.92);
+  headGrp.add(forehead);
+
+  // Mischievous narrowed yellow eyes + thick angled V-brows
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), yellowEyeMat);
+    eye.position.set(sx * 0.22, 0.18, 0.44);
+    eye.scale.set(1.15, 0.72, 0.65);
+    eye.rotation.z = sx * -0.22;
+    headGrp.add(eye);
+
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), beltMat);
+    pupil.position.set(sx * 0.22, 0.18, 0.52);
+    headGrp.add(pupil);
+
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.085, 0.12), darkGreenMat);
+    brow.position.set(sx * 0.24, 0.34, 0.45);
+    brow.rotation.z = sx * -0.45;
+    headGrp.add(brow);
+  }
+
+  // Little nose + wide crooked smirk
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), darkGreenMat);
+  nose.position.set(0, 0.02, 0.56);
+  headGrp.add(nose);
+
+  const smirk = new THREE.Mesh(
+    new THREE.TorusGeometry(0.34, 0.04, 8, 22, Math.PI * 0.85),
+    beltMat,
+  );
+  smirk.position.set(0, -0.08, 0.5);
+  smirk.rotation.z = Math.PI + 0.28;
+  smirk.scale.set(1.08, 0.55, 0.6);
+  headGrp.add(smirk);
+
+  // Side cheek fluff tufts
+  for (const sx of [-1, 1]) {
+    const fluff = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.32, 7), limeMat);
+    fluff.position.set(sx * 0.62, -0.1, 0.08);
+    fluff.rotation.z = sx * -1.45;
+    headGrp.add(fluff);
+  }
+
+  bodyGroup.add(headGrp);
+  detachableParts.push({ mesh: headGrp, detachAtStage: 4, color: '#6AB023', detached: false });
+
+  // Top Hair Tuft (detaches stage 1)
+  const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.38, 7), limeMat);
+  tuft.position.set(-0.26, 1.32, 0.05);
+  tuft.rotation.z = 0.5;
+  bodyGroup.add(tuft);
+  detachableParts.push({ mesh: tuft, detachAtStage: 1, color: '#6AB023', detached: false });
+
+  // Tilted Santa Hat (detaches stage 2)
+  const hatGrp = new THREE.Group();
+  hatGrp.position.set(0.14, 1.1, 0);
+  hatGrp.rotation.z = -0.3;
+  const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.11, 10, 20), whiteMat);
+  cuff.rotation.x = Math.PI / 2;
+  hatGrp.add(cuff);
+  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.85, 16), redMat);
+  hatCone.position.set(0.08, 0.44, 0);
+  hatCone.rotation.z = -0.2;
+  hatCone.castShadow = true;
+  hatGrp.add(hatCone);
+  const pom = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), whiteMat);
+  pom.position.set(0.26, 0.85, 0);
+  hatGrp.add(pom);
+  bodyGroup.add(hatGrp);
+  detachableParts.push({ mesh: hatGrp, detachAtStage: 2, color: '#C82829', detached: false });
+
+  // Arms (detach stage 3)
+  const armsGrp = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.5, 8, 12), redMat);
+    arm.position.set(sx * 0.74, -0.44, 0.08);
+    arm.rotation.z = sx * -0.6;
+    armsGrp.add(arm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), limeMat);
+    hand.position.set(sx * 0.94, -0.68, 0.14);
+    armsGrp.add(hand);
+  }
+  bodyGroup.add(armsGrp);
+  detachableParts.push({ mesh: armsGrp, detachAtStage: 3, color: '#C82829', detached: false });
+
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.16, 0),
+    ['#6AB023', '#C82829', '#FBF7EE', '#84CC16'],
+    8,
+    [0.78, 1.18],
+    0.52,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.72;
+  root.add(createVHarness(-0.28, 0.28, 0.96, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.88, 0.62, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    [],
+    palette,
+    1.48,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   4. SPIDER-MAN — Webbed Crimson & Blue Hero
+============================================================================ */
+export function buildSpidermanPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#D62828', '#1D4ED8', '#FBF7EE', '#18181B'];
+  const blueMat = getCrepeMaterial(['#1D4ED8', '#1E40AF'], { rows: 14, seed: 1401 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#FBF7EE', roughness: 0.3 });
+  const blackMat = new THREE.MeshStandardMaterial({ color: '#111114', roughness: 0.45 });
+
+  // Webbed head texture over crepe normal map
+  const webHeadMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      const cx = size / 2;
+      const cy = size / 2;
+      ctx.strokeStyle = '#141418';
+      ctx.lineWidth = 6;
+      // Radial web lines
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * size * 0.75, cy + Math.sin(a) * size * 0.75);
+        ctx.stroke();
+      }
+      // Concentric web rings
+      for (let r = 42; r < size * 0.7; r += 56) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    },
+    '#D62828',
+    1402,
+    { rows: 14 },
+  );
+
+  // Chest suit with spider emblem
+  const suitMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      const cx = size / 2;
+      const cy = size / 2;
+      // Side blue panels
+      ctx.fillStyle = '#1D4ED8';
+      ctx.fillRect(0, 0, size * 0.24, size);
+      ctx.fillRect(size * 0.76, 0, size * 0.24, size);
+      // Light web grid on center red strip
+      ctx.strokeStyle = '#141418';
+      ctx.lineWidth = 4;
+      for (let y = 24; y < size; y += 54) {
+        ctx.beginPath();
+        ctx.moveTo(size * 0.24, y);
+        ctx.lineTo(size * 0.76, y);
+        ctx.stroke();
+      }
+      // Black spider emblem
+      ctx.fillStyle = '#111114';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 12, 22, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, cy - 28, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#111114';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      for (const sx of [-1, 1]) {
+        for (const row of [-1, 0, 1, 2]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + sx * 12, cy - 10 + row * 12);
+          ctx.lineTo(cx + sx * 56, cy - 32 + row * 28);
+          ctx.lineTo(cx + sx * 76, cy + (row < 1 ? -60 : 52));
+          ctx.stroke();
+        }
+      }
+    },
+    '#D62828',
+    1403,
+    { rows: 14 },
+  );
+
+  const detachableParts: DetachablePart[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Torso
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.96, 0.6), suitMat);
+  torso.position.set(0, -0.26, 0);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#D62828', detached: false });
+
+  // Head with iconic angled white lenses
+  const headGrp = new THREE.Group();
+  headGrp.position.set(0, 0.72, 0.02);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.56, 24, 20), webHeadMat);
+  head.scale.set(0.92, 1.12, 0.9);
+  head.rotation.y = -Math.PI / 2;
+  head.castShadow = true;
+  headGrp.add(head);
+
+  for (const sx of [-1, 1]) {
+    const lensShape = new THREE.Shape();
+    lensShape.moveTo(sx * 0.06, -0.02);
+    lensShape.quadraticCurveTo(sx * 0.14, 0.24, sx * 0.36, 0.24);
+    lensShape.quadraticCurveTo(sx * 0.34, -0.1, sx * 0.06, -0.02);
+
+    const frameGeom = new THREE.ExtrudeGeometry(lensShape, { depth: 0.06, bevelEnabled: false });
+    const frame = new THREE.Mesh(frameGeom, blackMat);
+    frame.position.set(sx * 0.02, -0.04, 0.45);
+    frame.scale.set(1.08, 1.15, 1);
+    frame.rotation.y = sx * 0.22;
+    headGrp.add(frame);
+
+    const lens = new THREE.Mesh(frameGeom, whiteMat);
+    lens.position.set(sx * 0.03, -0.04, 0.475);
+    lens.scale.set(0.84, 0.88, 1);
+    lens.rotation.y = sx * 0.22;
+    headGrp.add(lens);
+  }
+  bodyGroup.add(headGrp);
+  detachableParts.push({ mesh: headGrp, detachAtStage: 4, color: '#D62828', detached: false });
+
+  // Arms (stage 1 left, stage 2 right)
+  [-1, 1].forEach((sx, idx) => {
+    const armGrp = new THREE.Group();
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.42, 8, 12), blueMat);
+    upper.position.set(sx * 0.72, 0.05, 0.08);
+    upper.rotation.z = sx * -0.95;
+    armGrp.add(upper);
+
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 12), webHeadMat);
+    glove.position.set(sx * 1.0, 0.22, 0.22);
+    armGrp.add(glove);
+
+    if (idx === 1) {
+      // Shooting web strand
+      const web = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.02, 0.04, 0.72, 6),
+        whiteMat,
+      );
+      web.position.set(sx * 1.24, 0.36, 0.42);
+      web.rotation.set(0.5, 0, -1.05);
+      armGrp.add(web);
+    }
+
+    bodyGroup.add(armGrp);
+    const stump = createCardboardStump(0.24, true, palette);
+    stump.position.set(sx * 0.48, -0.04, 0.06);
+    stump.rotation.y = sx * Math.PI * 0.5;
+    bodyGroup.add(stump);
+
+    detachableParts.push({
+      mesh: armGrp,
+      detachAtStage: idx === 0 ? 1 : 2,
+      stumpMesh: stump,
+      color: '#1D4ED8',
+      detached: false,
+    });
+  });
+
+  // Legs (detach stage 3)
+  const legsGrp = new THREE.Group();
+  for (const sx of [-0.26, 0.26]) {
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.34, 8, 12), blueMat);
+    thigh.position.set(sx, -0.96, 0);
+    legsGrp.add(thigh);
+    const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.19, 0.28, 12), webHeadMat);
+    boot.position.set(sx, -1.24, 0.04);
+    legsGrp.add(boot);
+  }
+  bodyGroup.add(legsGrp);
+  detachableParts.push({ mesh: legsGrp, detachAtStage: 3, color: '#1D4ED8', detached: false });
+
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.36, 0),
+    palette,
+    8,
+    [0.75, 1.15],
+    0.45,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.66;
+  root.add(createVHarness(-0.32, 0.32, 1.18, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.88, 0.52, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    [],
+    palette,
+    1.48,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   5. BLUEY — Playful Sky-Blue Heeler Pup Piñata
+============================================================================ */
+export function buildBlueyPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#59A5E8', '#2C5FA8', '#F2C58A', '#1E325C'];
+  const skyMat = getCrepeMaterial(['#59A5E8', '#68B0F0'], { rows: 16, seed: 1501 });
+  const cobaltMat = getCrepeMaterial(['#2C5FA8', '#255294'], { rows: 14, seed: 1502 });
+  const navyMat = getCrepeMaterial(['#1E325C'], { rows: 10, seed: 1503 });
+  const tanMat = getCrepeMaterial(['#F2C58A', '#EBB978'], { rows: 12, seed: 1504 });
+  const bellyMat = getCrepeMaterial(['#9ACBF5'], { rows: 12, seed: 1505 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.35 });
+  const blackMat = new THREE.MeshStandardMaterial({ color: '#111622', roughness: 0.25 });
+
+  const detachableParts: DetachablePart[] = [];
+  const fringePools: PeelableFringePool[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Signature boxy rounded-rectangle body
+  const bodyShape = makeRoundedRectShape(1.42, 1.88, 0.38);
+  const depth = 0.72;
+  const bodyGeom = new THREE.ExtrudeGeometry(bodyShape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.08,
+    bevelSize: 0.06,
+    bevelSegments: 3,
+  });
+  bodyGeom.translate(0, 0, -depth / 2);
+  scaleGeometryUVs(bodyGeom, 0.48, 0.48);
+
+  const bodyMesh = new THREE.Mesh(bodyGeom, skyMat);
+  bodyMesh.castShadow = true;
+  bodyGroup.add(bodyMesh);
+  detachableParts.push({ mesh: bodyMesh, detachAtStage: 4, color: '#59A5E8', detached: false });
+
+  const fringes = createPerimeterFringes(bodyShape, '#59A5E8', depth + 0.06, 54);
+  bodyGroup.add(fringes.mesh);
+  fringePools.push(fringes.pool);
+
+  // Light sky belly oval
+  const belly = new THREE.Mesh(new THREE.CircleGeometry(0.42, 22), bellyMat);
+  belly.position.set(0, -0.45, depth / 2 + 0.085);
+  belly.scale.set(0.95, 1.08, 1);
+  bodyGroup.add(belly);
+
+  // Dark cobalt eye patches + big expressive eyes + tan brows
+  for (const sx of [-1, 1]) {
+    const patch = new THREE.Mesh(new THREE.CircleGeometry(0.32, 18), cobaltMat);
+    patch.position.set(sx * 0.36, 0.48, depth / 2 + 0.082);
+    patch.scale.set(1.02, 1.28, 1);
+    bodyGroup.add(patch);
+
+    const eye = new THREE.Mesh(new THREE.CircleGeometry(0.18, 16), whiteMat);
+    eye.position.set(sx * 0.25, 0.44, depth / 2 + 0.095);
+    eye.scale.set(0.95, 1.18, 1);
+    bodyGroup.add(eye);
+
+    const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.085, 12), blackMat);
+    pupil.position.set(sx * 0.23, 0.44, depth / 2 + 0.105);
+    bodyGroup.add(pupil);
+
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.18, 6, 10), tanMat);
+    brow.position.set(sx * 0.3, 0.78, depth / 2 + 0.098);
+    brow.rotation.z = sx * -1.25;
+    bodyGroup.add(brow);
+  }
+
+  // Rounded Tan Muzzle + Navy Nose + Smile
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.36, 18, 14), tanMat);
+  muzzle.position.set(0, 0.12, depth / 2 + 0.14);
+  muzzle.scale.set(1.42, 0.76, 0.65);
+  bodyGroup.add(muzzle);
+
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), navyMat);
+  nose.position.set(0, 0.22, depth / 2 + 0.36);
+  nose.scale.set(1.25, 0.85, 0.8);
+  bodyGroup.add(nose);
+
+  const smile = new THREE.Mesh(
+    new THREE.TorusGeometry(0.16, 0.028, 8, 16, Math.PI),
+    navyMat,
+  );
+  smile.position.set(0, 0.08, depth / 2 + 0.35);
+  smile.rotation.z = Math.PI;
+  bodyGroup.add(smile);
+
+  // Tall Pointed Ears (Left stage 1, Right stage 2)
+  [-1, 1].forEach((sx, idx) => {
+    const earGrp = new THREE.Group();
+    earGrp.position.set(sx * 0.44, 1.02, 0);
+    earGrp.rotation.z = sx * -0.14;
+
+    const earOuter = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.72, 4), cobaltMat);
+    earOuter.position.y = 0.28;
+    earOuter.rotation.y = Math.PI / 4;
+    earOuter.scale.set(1.15, 1, 0.55);
+    earOuter.castShadow = true;
+    earGrp.add(earOuter);
+
+    const earInner = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.48, 4), tanMat);
+    earInner.position.set(0, 0.22, 0.11);
+    earInner.rotation.y = Math.PI / 4;
+    earInner.scale.set(1.05, 1, 0.35);
+    earGrp.add(earInner);
+
+    bodyGroup.add(earGrp);
+
+    const stump = createCardboardStump(0.24, true, palette);
+    stump.position.set(sx * 0.44, 0.96, depth / 2 + 0.05);
+    bodyGroup.add(stump);
+
+    detachableParts.push({
+      mesh: earGrp,
+      detachAtStage: idx === 0 ? 1 : 2,
+      stumpMesh: stump,
+      color: '#2C5FA8',
+      detached: false,
+    });
+  });
+
+  // Wagging Tail (stage 2)
+  const tailGrp = new THREE.Group();
+  const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.54, 8, 12), cobaltMat);
+  tail.position.set(0.86, -0.52, -0.12);
+  tail.rotation.z = -0.85;
+  tailGrp.add(tail);
+  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), whiteMat);
+  tailTip.position.set(1.08, -0.32, -0.12);
+  tailGrp.add(tailTip);
+  bodyGroup.add(tailGrp);
+  detachableParts.push({ mesh: tailGrp, detachAtStage: 2, color: '#59A5E8', detached: false });
+
+  // Stubby legs + tan paws (stage 3)
+  const legsGrp = new THREE.Group();
+  for (const sx of [-0.38, 0.38]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12), skyMat);
+    leg.position.set(sx, -1.12, 0);
+    legsGrp.add(leg);
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), tanMat);
+    paw.position.set(sx, -1.32, 0.08);
+    paw.scale.set(1.05, 0.65, 1.25);
+    legsGrp.add(paw);
+  }
+  bodyGroup.add(legsGrp);
+  detachableParts.push({ mesh: legsGrp, detachAtStage: 3, color: '#F2C58A', detached: false });
+
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.04, 0),
+    palette,
+    8,
+    [0.72, 1.15],
+    0.52,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.66;
+  root.add(createVHarness(-0.36, 0.36, 0.94, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.86, depth / 2 + 0.08, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    fringePools,
+    palette,
+    1.5,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   6. EL DIABLITO — Classic Mexican Lotería / Pastorela Devil
+============================================================================ */
+export function buildDiablitoPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#C82829', '#E5A91A', '#261A16', '#F08A1A'];
+  const redMat = getCrepeMaterial(['#C82829', '#B91C1C'], { rows: 16, seed: 1601 });
+  const goldMat = getCrepeMaterial(['#E5A91A', '#FACC15'], { rows: 10, metallic: true, seed: 1602 });
+  const blackMat = getCrepeMaterial(['#261A16', '#332420'], { rows: 12, seed: 1603 });
+  const ivoryMat = getCrepeMaterial(['#FBF7EE', '#EFE4CC'], { rows: 8, seed: 1604 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#140c0a', roughness: 0.25 });
+
+  const detachableParts: DetachablePart[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Torso & Black Cape Collar
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 1.0, 16), redMat);
+  torso.position.set(0, -0.35, 0);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#C82829', detached: false });
+
+  const capeShape = new THREE.Shape();
+  capeShape.moveTo(-0.5, 0.15);
+  capeShape.lineTo(0.5, 0.15);
+  capeShape.lineTo(0.82, -1.05);
+  capeShape.lineTo(0.32, -0.82);
+  capeShape.lineTo(0, -1.1);
+  capeShape.lineTo(-0.32, -0.82);
+  capeShape.lineTo(-0.82, -1.05);
+  capeShape.closePath();
+  const cape = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(capeShape, { depth: 0.08, bevelEnabled: false }),
+    blackMat,
+  );
+  cape.position.set(0, 0.08, -0.44);
+  cape.castShadow = true;
+  bodyGroup.add(cape);
+
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.09, 8, 18), goldMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 0.12, 0);
+  bodyGroup.add(collar);
+
+  // Expressive Head
+  const headGrp = new THREE.Group();
+  headGrp.position.set(0, 0.68, 0.04);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.56, 22, 18), redMat);
+  head.scale.set(0.98, 1.05, 0.92);
+  head.castShadow = true;
+  headGrp.add(head);
+
+  // Pointed ears
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.36, 6), redMat);
+    ear.position.set(sx * 0.58, 0.08, 0);
+    ear.rotation.z = sx * -1.18;
+    headGrp.add(ear);
+
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 12), goldMat);
+    eye.position.set(sx * 0.2, 0.14, 0.45);
+    headGrp.add(eye);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), darkMat);
+    pupil.position.set(sx * 0.2, 0.14, 0.54);
+    headGrp.add(pupil);
+
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.075, 0.1), blackMat);
+    brow.position.set(sx * 0.22, 0.29, 0.46);
+    brow.rotation.z = sx * -0.42;
+    headGrp.add(brow);
+  }
+
+  // Cheeky grin & goatee
+  const grin = new THREE.Mesh(
+    new THREE.TorusGeometry(0.22, 0.036, 8, 18, Math.PI),
+    ivoryMat,
+  );
+  grin.position.set(0, -0.1, 0.48);
+  grin.rotation.z = Math.PI;
+  headGrp.add(grin);
+
+  const goatee = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.24, 6), blackMat);
+  goatee.position.set(0, -0.34, 0.48);
+  goatee.rotation.x = Math.PI + 0.15;
+  headGrp.add(goatee);
+
+  bodyGroup.add(headGrp);
+  detachableParts.push({ mesh: headGrp, detachAtStage: 4, color: '#C82829', detached: false });
+
+  // Twin Horns (detach stage 1)
+  const hornsGrp = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.48, 10), ivoryMat);
+    horn.position.set(sx * 0.34, 1.24, 0.04);
+    horn.rotation.z = sx * -0.38;
+    horn.castShadow = true;
+    hornsGrp.add(horn);
+  }
+  bodyGroup.add(hornsGrp);
+  detachableParts.push({ mesh: hornsGrp, detachAtStage: 1, color: '#FBF7EE', detached: false });
+
+  // Pointed Devil Tail (detach stage 2)
+  const tailGrp = new THREE.Group();
+  const tailCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.42, -0.78, -0.18),
+    new THREE.Vector3(0.95, -0.68, -0.12),
+    new THREE.Vector3(1.12, -0.15, 0),
+  ]);
+  const tailTube = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 14, 0.065, 8, false), redMat);
+  tailGrp.add(tailTube);
+  const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.28, 4), redMat);
+  tailTip.position.set(1.14, -0.05, 0);
+  tailTip.rotation.z = -0.35;
+  tailGrp.add(tailTip);
+  bodyGroup.add(tailGrp);
+  detachableParts.push({ mesh: tailGrp, detachAtStage: 2, color: '#C82829', detached: false });
+
+  // Golden Mini-Trident in right hand (detach stage 3)
+  const tridentGrp = new THREE.Group();
+  tridentGrp.position.set(-0.84, 0.1, 0.25);
+  tridentGrp.rotation.z = 0.25;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1.55, 8), goldMat);
+  tridentGrp.add(shaft);
+  const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.08), goldMat);
+  crossbar.position.y = 0.62;
+  tridentGrp.add(crossbar);
+  for (const tx of [-0.2, 0, 0.2]) {
+    const prong = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.34, 6), goldMat);
+    prong.position.set(tx, 0.82, 0);
+    tridentGrp.add(prong);
+  }
+  bodyGroup.add(tridentGrp);
+  detachableParts.push({ mesh: tridentGrp, detachAtStage: 3, color: '#E5A91A', detached: false });
+
+  // Flame streamers
+  const flames = createStreamerCluster(
+    new THREE.Vector3(0, -0.96, 0),
+    ['#C82829', '#F08A1A', '#E5A91A', '#261A16'],
+    8,
+    [0.85, 1.25],
+    0.45,
+  );
+  bodyGroup.add(flames.group);
+  streamers.push(...flames.ribbons);
+
+  const ropeAttachY = 1.66;
+  root.add(createVHarness(-0.28, 0.28, 1.1, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.84, 0.56, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    [],
+    palette,
+    1.48,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   7. AÑO 2027 — Extruded Festive Number Piñata
+============================================================================ */
+function makeDigit2Shape(w = 0.62, h = 1.08, t = 0.17): THREE.Shape {
+  const hw = w / 2;
+  const hh = h / 2;
+  const s = new THREE.Shape();
+  // Clean bold blocky "2" outline (counter-clockwise)
+  s.moveTo(-hw, -hh);
+  s.lineTo(hw, -hh);
+  s.lineTo(hw, -hh + t);
+  s.lineTo(-hw + t * 0.9, -hh + t);
+  s.lineTo(hw, hh * 0.12);
+  s.lineTo(hw, hh);
+  s.lineTo(-hw, hh);
+  s.lineTo(-hw, hh - t);
+  s.lineTo(hw - t, hh - t);
+  s.lineTo(hw - t, hh * 0.22);
+  s.lineTo(-hw, -hh + t * 0.95);
+  s.closePath();
+  return s;
+}
+
+function makeDigit0Shape(w = 0.62, h = 1.08, t = 0.17): THREE.Shape {
+  const hw = w / 2;
+  const hh = h / 2;
+  const s = makeRoundedRectShape(w, h, 0.16);
+  const hole = new THREE.Path();
+  const iw = hw - t;
+  const ih = hh - t;
+  const ir = 0.08;
+  hole.moveTo(-iw + ir, -ih);
+  hole.lineTo(iw - ir, -ih);
+  hole.quadraticCurveTo(iw, -ih, iw, -ih + ir);
+  hole.lineTo(iw, ih - ir);
+  hole.quadraticCurveTo(iw, ih, iw - ir, ih);
+  hole.lineTo(-iw + ir, ih);
+  hole.quadraticCurveTo(-iw, ih, -iw, ih - ir);
+  hole.lineTo(-iw, -ih + ir);
+  hole.quadraticCurveTo(-iw, -ih, -iw + ir, -ih);
+  s.holes.push(hole);
+  return s;
+}
+
+function makeDigit7Shape(w = 0.62, h = 1.08, t = 0.17): THREE.Shape {
+  const hw = w / 2;
+  const hh = h / 2;
+  const s = new THREE.Shape();
+  s.moveTo(-hw, hh);
+  s.lineTo(hw, hh);
+  s.lineTo(hw, hh - t);
+  s.lineTo(0.06, -hh);
+  s.lineTo(-0.14, -hh);
+  s.lineTo(hw - t * 1.15, hh - t);
+  s.lineTo(-hw, hh - t);
+  s.closePath();
+  return s;
+}
+
+export function buildYear2027Pinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#D91E63', '#E5A91A', '#1E6FA8', '#2A7B4F'];
+  const goldMat = getCrepeMaterial(['#E5A91A', '#FACC15'], { rows: 10, metallic: true, seed: 1700 });
+  const detachableParts: DetachablePart[] = [];
+  const fringePools: PeelableFringePool[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Celebratory gold top bar & star topper
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.18, 0.42), goldMat);
+  bar.position.set(0, 0.72, 0);
+  bar.castShadow = true;
+  bodyGroup.add(bar);
+  detachableParts.push({ mesh: bar, detachAtStage: 4, color: '#E5A91A', detached: false });
+
+  // Gold star topper above the bar
+  const starShape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+    const r = i % 2 === 0 ? 0.34 : 0.15;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) starShape.moveTo(x, y);
+    else starShape.lineTo(x, y);
+  }
+  starShape.closePath();
+  const starGeom = new THREE.ExtrudeGeometry(starShape, {
+    depth: 0.18,
+    bevelEnabled: true,
+    bevelSize: 0.025,
+    bevelThickness: 0.025,
+  });
+  starGeom.translate(0, 0, -0.09);
+  const star = new THREE.Mesh(starGeom, goldMat);
+  star.position.set(0, 1.08, 0);
+  bodyGroup.add(star);
+
+  const depth = 0.46;
+  const digitSpecs: Array<{
+    shape: THREE.Shape;
+    x: number;
+    color: string;
+    metallic?: boolean;
+    detachAt: 1 | 2 | 3 | 4;
+    seed: number;
+  }> = [
+    { shape: makeDigit2Shape(), x: -1.11, color: '#D91E63', detachAt: 4, seed: 1701 },
+    { shape: makeDigit0Shape(), x: -0.37, color: '#E5A91A', metallic: true, detachAt: 3, seed: 1702 },
+    { shape: makeDigit2Shape(), x: 0.37, color: '#1E6FA8', detachAt: 2, seed: 1703 },
+    { shape: makeDigit7Shape(), x: 1.11, color: '#2A7B4F', detachAt: 1, seed: 1704 },
+  ];
+
+  for (const spec of digitSpecs) {
+    const grp = new THREE.Group();
+    const geom = new THREE.ExtrudeGeometry(spec.shape, {
+      depth,
+      bevelEnabled: true,
+      bevelThickness: 0.045,
+      bevelSize: 0.032,
+      bevelSegments: 2,
+    });
+    geom.translate(0, 0, -depth / 2);
+    scaleGeometryUVs(geom, 0.55, 0.55);
+
+    const mesh = new THREE.Mesh(
+      geom,
+      getCrepeMaterial([spec.color], { rows: 14, metallic: spec.metallic, seed: spec.seed }),
+    );
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    grp.add(mesh);
+
+    const fringes = createPerimeterFringes(spec.shape, spec.color, depth + 0.04, 24);
+    grp.add(fringes.mesh);
+    fringePools.push(fringes.pool);
+
+    const dStreamers = createStreamerCluster(
+      new THREE.Vector3(0, -0.54, 0),
+      palette,
+      3,
+      [0.65, 1.05],
+      0.18,
+    );
+    grp.add(dStreamers.group);
+    streamers.push(...dStreamers.ribbons);
+
+    grp.position.set(spec.x, 0.06, 0);
+    bodyGroup.add(grp);
+
+    if (spec.detachAt < 4) {
+      const stump = createCardboardStump(0.18, true, palette);
+      stump.position.set(spec.x, 0.65, 0.24);
+      bodyGroup.add(stump);
+      detachableParts.push({
+        mesh: grp,
+        detachAtStage: spec.detachAt,
+        stumpMesh: stump,
+        color: spec.color,
+        detached: false,
+      });
+    } else {
+      detachableParts.push({
+        mesh: grp,
+        detachAtStage: 4,
+        color: spec.color,
+        detached: false,
+      });
+    }
+  }
+
+  const ropeAttachY = 1.62;
+  root.add(createVHarness(-0.95, 0.95, 0.78, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.9, depth / 2 + 0.05, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    fringePools,
+    palette,
+    1.55,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   8. EL AÑO VIEJO — Traditional Mexican New Year's Eve Muñeco
+============================================================================ */
+export function buildAnoViejoPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#C95232', '#E5A91A', '#1E4E8C', '#FBF7EE'];
+  const skinMat = getCrepeMaterial(['#E8BE9E'], { rows: 10, seed: 1801 });
+  const beardMat = getCrepeMaterial(['#FBF7EE', '#EFE4CC'], { rows: 14, seed: 1802 });
+  const hatMat = getCrepeMaterial(['#2A2422', '#3F3532'], { rows: 12, seed: 1803 });
+  const goldMat = getCrepeMaterial(['#E5A91A', '#FACC15'], { rows: 8, metallic: true, seed: 1804 });
+  const patchJacketMat = getCrepeMaterial(['#C95232', '#1E4E8C', '#E5A91A'], {
+    rows: 16,
+    seed: 1805,
+  });
+  const trouserMat = getCrepeMaterial(['#1E4E8C'], { rows: 12, seed: 1806 });
+  const caneMat = new THREE.MeshStandardMaterial({ color: '#7C4D2B', roughness: 0.75 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1A1110', roughness: 0.35 });
+  const rosyMat = new THREE.MeshStandardMaterial({ color: '#D95B5B', roughness: 0.7 });
+
+  const sashMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      ctx.fillStyle = '#C82829';
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#E5A91A';
+      ctx.fillRect(0, 0, size, 28);
+      ctx.fillRect(0, size - 28, size, 28);
+      ctx.fillStyle = '#FBF7EE';
+      ctx.font = 'bold 124px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('2026', size / 2, size / 2 + 8);
+    },
+    '#C82829',
+    1807,
+    { rows: 10 },
+  );
+
+  const detachableParts: DetachablePart[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Patchwork jacket torso
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.62, 1.02, 16), patchJacketMat);
+  torso.position.set(0, -0.35, 0);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#C95232', detached: false });
+
+  // Diagonal "2026" Farewell Sash (detaches stage 2)
+  const sash = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.28, 0.14), sashMat);
+  sash.position.set(0, -0.28, 0.56);
+  sash.rotation.z = -0.58;
+  bodyGroup.add(sash);
+  detachableParts.push({ mesh: sash, detachAtStage: 2, color: '#C82829', detached: false });
+
+  // Old Man Head with Fluffy White Beard, Spectacles & Rosy Nose
+  const headGrp = new THREE.Group();
+  headGrp.position.set(0, 0.62, 0.04);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.5, 22, 18), skinMat);
+  head.castShadow = true;
+  headGrp.add(head);
+
+  // Rosy nose
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), rosyMat);
+  nose.position.set(0, -0.02, 0.5);
+  headGrp.add(nose);
+
+  // Wire round gold spectacles + eyes + bushy eyebrows
+  for (const sx of [-1, 1]) {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.022, 8, 18), goldMat);
+    rim.position.set(sx * 0.2, 0.12, 0.46);
+    headGrp.add(rim);
+
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), darkMat);
+    eye.position.set(sx * 0.2, 0.12, 0.46);
+    headGrp.add(eye);
+
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.12), beardMat);
+    brow.position.set(sx * 0.2, 0.28, 0.44);
+    brow.rotation.z = sx * -0.14;
+    headGrp.add(brow);
+  }
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.025), goldMat);
+  bridge.position.set(0, 0.12, 0.48);
+  headGrp.add(bridge);
+
+  // Big Fluffy Beard + Mustache
+  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.85, 14), beardMat);
+  beard.position.set(0, -0.45, 0.28);
+  beard.rotation.x = Math.PI - 0.15;
+  beard.scale.set(1.05, 1, 0.65);
+  headGrp.add(beard);
+
+  for (const sx of [-1, 1]) {
+    const stache = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.22, 6, 10), beardMat);
+    stache.position.set(sx * 0.18, -0.12, 0.46);
+    stache.rotation.z = sx * 1.15;
+    headGrp.add(stache);
+  }
+
+  bodyGroup.add(headGrp);
+  detachableParts.push({ mesh: headGrp, detachAtStage: 4, color: '#FBF7EE', detached: false });
+
+  // Battered Top Hat with Gold Band (detaches stage 1)
+  const hatGrp = new THREE.Group();
+  hatGrp.position.set(0.08, 1.06, 0);
+  hatGrp.rotation.z = -0.16;
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.08, 22), hatMat);
+  hatGrp.add(brim);
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.38, 0.56, 20), hatMat);
+  crown.position.y = 0.28;
+  crown.castShadow = true;
+  hatGrp.add(crown);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.395, 0.39, 0.11, 20), goldMat);
+  band.position.y = 0.09;
+  hatGrp.add(band);
+  bodyGroup.add(hatGrp);
+  detachableParts.push({ mesh: hatGrp, detachAtStage: 1, color: '#2A2422', detached: false });
+
+  // Wooden Cane in Hand (detaches stage 3)
+  const caneGrp = new THREE.Group();
+  caneGrp.position.set(0.84, -0.45, 0.22);
+  caneGrp.rotation.z = -0.1;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.042, 1.35, 10), caneMat);
+  caneGrp.add(shaft);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.048, 8, 16, Math.PI), caneMat);
+  handle.position.set(-0.14, 0.66, 0);
+  caneGrp.add(handle);
+  bodyGroup.add(caneGrp);
+  detachableParts.push({ mesh: caneGrp, detachAtStage: 3, color: '#7C4D2B', detached: false });
+
+  // Boots
+  for (const sx of [-0.28, 0.28]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.42, 12), trouserMat);
+    leg.position.set(sx, -1.04, 0);
+    bodyGroup.add(leg);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.38), hatMat);
+    boot.position.set(sx, -1.28, 0.08);
+    bodyGroup.add(boot);
+  }
+
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.38, 0),
+    palette,
+    8,
+    [0.75, 1.15],
+    0.45,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.72;
+  root.add(createVHarness(-0.32, 0.32, 1.0, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.86, 0.62, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    [],
+    palette,
+    1.5,
+    ropeAttachY,
+  );
+}

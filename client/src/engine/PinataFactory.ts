@@ -1,380 +1,36 @@
 import * as THREE from 'three';
 import type { CustomPinataData, PinataPresetId } from '../../../shared/types';
-import { createCrepeMaps, getCardboardMaterial, getCrepeMaterial } from './CrepeTexture';
+import {
+  buildAnoViejoPinata,
+  buildBlueyPinata,
+  buildDiablitoPinata,
+  buildDragonPinata,
+  buildGrinchPinata,
+  buildLuchadorPinata,
+  buildSpidermanPinata,
+  buildYear2027Pinata,
+} from './CharacterPinatas';
+import { createCrepeMaps, getCrepeMaterial } from './CrepeTexture';
+import {
+  createCardboardStump,
+  createDamageOverlay,
+  createPaintedCrepeMaterial,
+  createPerimeterFringes,
+  createStreamerCluster,
+  createVHarness,
+  finalizePinata,
+  type BuiltPinata,
+  type DetachablePart,
+  type PeelableFringePool,
+  type StreamerRibbon,
+} from './pinataHelpers';
 
-export interface StreamerRibbon {
-  mesh: THREE.Mesh;
-  basePositions: Float32Array;
-  phase: number;
-  length: number;
-}
-
-export interface DetachedPieceSpawn {
-  mesh: THREE.Object3D;
-  worldPos: THREE.Vector3;
-  worldQuat: THREE.Quaternion;
-  worldScale: THREE.Vector3;
-  color: string;
-}
-
-export interface PeeledFringeSpawn {
-  worldPos: THREE.Vector3;
-  color: string;
-}
-
-interface DetachablePart {
-  mesh: THREE.Object3D;
-  detachAtStage: 1 | 2 | 3 | 4;
-  stumpMesh?: THREE.Object3D;
-  color: string;
-  detached: boolean;
-}
-
-interface PeelableFringePool {
-  inst: THREE.InstancedMesh;
-  color: string;
-  aliveIndices: number[];
-}
-
-export interface BuiltPinata {
-  root: THREE.Group;
-  bodyGroup: THREE.Group;
-  damageGroup: THREE.Group;
-  streamers: StreamerRibbon[];
-  palette: string[];
-  hitRadius: number;
-  /** Y offset from center of mass up to rope knot */
-  ropeAttachY: number;
-  /** Updates visual damage stage 0..4 and returns newly detached real 3D meshes */
-  setDamageStage: (stage: 0 | 1 | 2 | 3 | 4) => DetachedPieceSpawn[];
-  /** Strips random perimeter crepe fringes on each hit */
-  peelRandomFringes: (count: number) => PeeledFringeSpawn[];
-  dispose: () => void;
-}
-
-function createStreamerCluster(
-  anchor: THREE.Vector3,
-  colors: string[],
-  count: number,
-  lengthRange: [number, number],
-  spreadX = 0.22,
-): { group: THREE.Group; ribbons: StreamerRibbon[] } {
-  const group = new THREE.Group();
-  group.position.copy(anchor);
-  const ribbons: StreamerRibbon[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const t = count === 1 ? 0 : (i / (count - 1) - 0.5) * 2;
-    const len = lengthRange[0] + (((i * 37) % 100) / 100) * (lengthRange[1] - lengthRange[0]);
-    const width = 0.085 + (i % 3) * 0.015;
-    const geom = new THREE.PlaneGeometry(width, len, 1, 9);
-    geom.translate(0, -len / 2, 0);
-
-    const mat = new THREE.MeshStandardMaterial({
-      color: colors[i % colors.length],
-      roughness: 0.78,
-      metalness: 0.04,
-      side: THREE.DoubleSide,
-    });
-
-    const mesh = new THREE.Mesh(geom, mat);
-    mesh.position.set(t * spreadX, 0, ((i % 3) - 1) * 0.07);
-    mesh.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.28 + t * 0.35;
-    mesh.rotation.z = t * 0.12;
-    mesh.castShadow = true;
-
-    const posAttr = geom.attributes.position as THREE.BufferAttribute;
-    const basePositions = new Float32Array(posAttr.array.length);
-    basePositions.set(posAttr.array as Float32Array);
-
-    group.add(mesh);
-    ribbons.push({
-      mesh,
-      basePositions,
-      phase: i * 1.13 + anchor.x * 2.1,
-      length: len,
-    });
-  }
-
-  return { group, ribbons };
-}
-
-function createPerimeterFringes(
-  shape: THREE.Shape,
-  colorHex: string,
-  depth: number,
-  sampleCount: number,
-  offsetX = 0,
-  offsetY = 0,
-): { mesh: THREE.InstancedMesh; pool: PeelableFringePool } {
-  const pts = shape.getSpacedPoints(sampleCount);
-  const tabGeom = new THREE.PlaneGeometry(0.115, 0.135);
-  const mat = new THREE.MeshStandardMaterial({
-    color: colorHex,
-    roughness: 0.86,
-    side: THREE.DoubleSide,
-  });
-
-  const total = pts.length * 2;
-  const inst = new THREE.InstancedMesh(tabGeom, mat, total);
-  const dummy = new THREE.Object3D();
-  const aliveIndices: number[] = [];
-  let idx = 0;
-
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i];
-    const next = pts[(i + 1) % pts.length];
-    const angle = Math.atan2(next.y - p.y, next.x - p.x);
-    const nx = Math.sin(angle);
-    const ny = -Math.cos(angle);
-
-    for (const zSign of [-1, 1]) {
-      const jitter = ((i * 19 + (zSign > 0 ? 7 : 3)) % 10) / 10;
-      dummy.position.set(
-        p.x + offsetX + nx * (0.02 + jitter * 0.032),
-        p.y + offsetY + ny * (0.02 + jitter * 0.032),
-        zSign * (depth * 0.45) + (jitter - 0.5) * 0.05,
-      );
-      dummy.rotation.set(
-        (jitter - 0.5) * 0.45,
-        (jitter - 0.5) * 0.55,
-        angle + (jitter - 0.5) * 0.4,
-      );
-      const s = 0.8 + jitter * 0.45;
-      dummy.scale.set(s, s, 1);
-      dummy.updateMatrix();
-      inst.setMatrixAt(idx, dummy.matrix);
-      aliveIndices.push(idx);
-      idx++;
-    }
-  }
-  inst.instanceMatrix.needsUpdate = true;
-
-  return {
-    mesh: inst,
-    pool: { inst, color: colorHex, aliveIndices },
-  };
-}
-
-/** Creates a jagged corrugated-cardboard scar + hollow dark cavity + optional peeking candies */
-function createCardboardStump(
-  radius: number,
-  withCandies = false,
-  palette: string[] = ['#FACC15', '#EC4899', '#1ABCFE'],
-): THREE.Group {
-  const group = new THREE.Group();
-  const kraftMat = getCardboardMaterial();
-  const hollowMat = new THREE.MeshStandardMaterial({
-    color: '#12080e',
-    roughness: 1,
-    side: THREE.DoubleSide,
-  });
-
-  const outerShape = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    const j = 0.78 + (((i * 29) % 10) / 10) * 0.42;
-    const x = Math.cos(a) * radius * j;
-    const y = Math.sin(a) * radius * j;
-    if (i === 0) outerShape.moveTo(x, y);
-    else outerShape.lineTo(x, y);
-  }
-  outerShape.closePath();
-
-  const rim = new THREE.Mesh(new THREE.ShapeGeometry(outerShape), kraftMat);
-  group.add(rim);
-
-  const hole = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.64, 9), hollowMat);
-  hole.position.z = 0.012;
-  group.add(hole);
-
-  if (withCandies) {
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      const c = new THREE.Mesh(
-        new THREE.SphereGeometry(0.068, 8, 8),
-        new THREE.MeshStandardMaterial({
-          color: palette[i % palette.length],
-          roughness: 0.25,
-          metalness: 0.3,
-        }),
-      );
-      c.position.set(Math.cos(a) * radius * 0.34, Math.sin(a) * radius * 0.34, 0.03);
-      group.add(c);
-    }
-  }
-
-  group.visible = false;
-  return group;
-}
-
-/** Creates 3 progressive tiers of surface tears, peeled crepe flaps, fractures & peeking candies */
-function createDamageOverlay(radius: number, frontZ: number, palette: string[]): THREE.Group {
-  const group = new THREE.Group();
-  const kraftMat = getCardboardMaterial();
-  const crackDarkMat = new THREE.MeshStandardMaterial({
-    color: '#140910',
-    roughness: 1,
-    side: THREE.DoubleSide,
-  });
-
-  const makeJaggedPatch = (r: number, points: number, seed: number): THREE.Shape => {
-    const s = new THREE.Shape();
-    for (let i = 0; i < points; i++) {
-      const a = (i / points) * Math.PI * 2;
-      const jitter = 0.72 + (((i * 37 + seed * 13) % 100) / 100) * 0.56;
-      const x = Math.cos(a) * r * jitter;
-      const y = Math.sin(a) * r * jitter;
-      if (i === 0) s.moveTo(x, y);
-      else s.lineTo(x, y);
-    }
-    s.closePath();
-    return s;
-  };
-
-  // Stage 1: scuffed kraft tear + curled paper flap
-  const stage1 = new THREE.Group();
-  stage1.name = 'damage-stage-1';
-  const tear1 = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.24, 9, 1)), kraftMat);
-  tear1.position.set(-radius * 0.22, radius * 0.25, frontZ + 0.036);
-  tear1.scale.set(1.25, 0.78, 1);
-  tear1.rotation.z = 0.35;
-  stage1.add(tear1);
-
-  const flap1 = new THREE.Mesh(
-    new THREE.PlaneGeometry(radius * 0.24, radius * 0.16),
-    new THREE.MeshStandardMaterial({
-      color: palette[0] || '#F24E1E',
-      roughness: 0.85,
-      side: THREE.DoubleSide,
-    }),
-  );
-  flap1.position.set(-radius * 0.14, radius * 0.16, frontZ + 0.085);
-  flap1.rotation.set(0.55, -0.45, -0.3);
-  stage1.add(flap1);
-
-  const slit1 = new THREE.Mesh(new THREE.PlaneGeometry(radius * 0.3, radius * 0.042), crackDarkMat);
-  slit1.position.set(-radius * 0.22, radius * 0.25, frontZ + 0.044);
-  slit1.rotation.z = 0.32;
-  stage1.add(slit1);
-  group.add(stage1);
-
-  // Stage 2: deep fracture + hanging crepe flaps
-  const stage2 = new THREE.Group();
-  stage2.name = 'damage-stage-2';
-
-  const tear2 = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.32, 11, 2)), kraftMat);
-  tear2.position.set(-radius * 0.26, -radius * 0.08, frontZ + 0.04);
-  tear2.scale.set(1.3, 0.8, 1);
-  tear2.rotation.z = -0.35;
-  stage2.add(tear2);
-
-  const crackShape = new THREE.Shape();
-  crackShape.moveTo(-0.46, 0.08);
-  crackShape.lineTo(-0.16, -0.06);
-  crackShape.lineTo(0.08, 0.07);
-  crackShape.lineTo(0.32, -0.08);
-  crackShape.lineTo(0.48, 0.02);
-  crackShape.lineTo(0.45, -0.09);
-  crackShape.lineTo(0.28, -0.17);
-  crackShape.lineTo(0.04, -0.03);
-  crackShape.lineTo(-0.18, -0.16);
-  crackShape.lineTo(-0.48, 0.0);
-  const crackMesh = new THREE.Mesh(new THREE.ShapeGeometry(crackShape), crackDarkMat);
-  crackMesh.position.set(-radius * 0.08, 0.02, frontZ + 0.052);
-  crackMesh.scale.setScalar(radius * 0.95);
-  stage2.add(crackMesh);
-
-  for (let i = 0; i < 3; i++) {
-    const f = new THREE.Mesh(
-      new THREE.PlaneGeometry(radius * 0.2, radius * 0.3),
-      new THREE.MeshStandardMaterial({
-        color: palette[(i + 1) % palette.length] || '#A259FF',
-        roughness: 0.86,
-        side: THREE.DoubleSide,
-      }),
-    );
-    f.position.set((-0.34 + i * 0.24) * radius, (-0.18 - (i % 2) * 0.1) * radius, frontZ + 0.1);
-    f.rotation.set(0.6 + i * 0.15, (i - 1) * 0.45, (i - 1) * 0.3);
-    stage2.add(f);
-  }
-  group.add(stage2);
-
-  // Stage 3: wide gaping hollow hole + dangling broken cardboard chunk + bright candies peeking
-  const stage3 = new THREE.Group();
-  stage3.name = 'damage-stage-3';
-
-  const outerRim = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.44, 12, 7)), kraftMat);
-  outerRim.position.set(-radius * 0.12, -radius * 0.05, frontZ + 0.048);
-  outerRim.scale.set(1.3, 0.9, 1);
-  stage3.add(outerRim);
-
-  const hole = new THREE.Mesh(new THREE.ShapeGeometry(makeJaggedPatch(radius * 0.34, 11, 9)), crackDarkMat);
-  hole.position.set(-radius * 0.12, -radius * 0.05, frontZ + 0.056);
-  hole.scale.set(1.25, 0.84, 1);
-  stage3.add(hole);
-
-  const danglingChunk = new THREE.Mesh(
-    new THREE.BoxGeometry(radius * 0.4, radius * 0.3, 0.07),
-    kraftMat,
-  );
-  danglingChunk.position.set(radius * 0.14, -radius * 0.46, frontZ + 0.085);
-  danglingChunk.rotation.set(0.35, 0.22, -0.58);
-  stage3.add(danglingChunk);
-
-  const candyColors = ['#FACC15', '#EC4899', '#1ABCFE', '#0ACF83', '#F24E1E', ...palette];
-  for (let i = 0; i < 10; i++) {
-    const cMat = new THREE.MeshStandardMaterial({
-      color: candyColors[i % candyColors.length],
-      roughness: 0.2,
-      metalness: 0.35,
-    });
-    const candy = new THREE.Mesh(
-      i % 2 === 0 ? new THREE.CapsuleGeometry(0.065, 0.11, 6, 8) : new THREE.SphereGeometry(0.09, 10, 10),
-      cMat,
-    );
-    const angle = (i / 10) * Math.PI * 2;
-    candy.position.set(
-      -radius * 0.12 + Math.cos(angle) * radius * (0.12 + (i % 3) * 0.065),
-      -radius * 0.05 + Math.sin(angle) * radius * 0.11,
-      frontZ + 0.09 + (i % 3) * 0.035,
-    );
-    candy.rotation.set(angle, i * 0.6, angle * 0.5);
-    stage3.add(candy);
-  }
-  group.add(stage3);
-
-  stage1.visible = false;
-  stage2.visible = false;
-  stage3.visible = false;
-
-  return group;
-}
-
-function createVHarness(leftX: number, rightX: number, baseY: number, topY: number): THREE.Group {
-  const group = new THREE.Group();
-  const twineMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.92 });
-
-  const makeStrand = (from: THREE.Vector3, to: THREE.Vector3) => {
-    const dir = new THREE.Vector3().subVectors(to, from);
-    const len = dir.length();
-    const geom = new THREE.CylinderGeometry(0.022, 0.022, len, 8);
-    const mesh = new THREE.Mesh(geom, twineMat);
-    mesh.position.copy(from).addScaledVector(dir, 0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    return mesh;
-  };
-
-  const apex = new THREE.Vector3(0, topY, 0);
-  group.add(makeStrand(new THREE.Vector3(leftX, baseY, 0), apex));
-  group.add(makeStrand(new THREE.Vector3(rightX, baseY, 0), apex));
-
-  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), twineMat);
-  knot.position.copy(apex);
-  group.add(knot);
-
-  return group;
-}
+export type {
+  BuiltPinata,
+  DetachedPieceSpawn,
+  PeeledFringeSpawn,
+  StreamerRibbon,
+} from './pinataHelpers';
 
 /**
  * Flagship Model: Artisanal Figma Logo 3D Piñata with detachable real modules!
@@ -655,125 +311,527 @@ function buildStar7Pinata(): BuiltPinata {
   );
 }
 
-/** Classic Rainbow Mexican Burrito Piñata — sheds ears, saddle, and legs! */
+function drawStar5(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  color: string,
+  rotation = -Math.PI / 2,
+): void {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = rotation + (i * Math.PI) / 5;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws stacked horizontal fringed crepe paper strips from top (y=0) to bottom (y=size).
+ * Each band spans [start, end] in normalized 0..1 height and renders crisp zigzag cuts.
+ */
+function drawCrepeBands(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  bands: Array<{ color: string; end: number; subRows?: number }>,
+): void {
+  let prevEnd = 0;
+  // Draw from bottom upward? No — overlapping strips on real piñatas overlap top OVER bottom,
+  // so draw bottom-to-top so upper fringe tips drape cleanly over lower bands.
+  const ranges = bands.map((b) => {
+    const r = { color: b.color, y0: prevEnd * size, y1: b.end * size, subRows: b.subRows ?? 2 };
+    prevEnd = b.end;
+    return r;
+  });
+
+  // Base fill
+  ctx.fillStyle = ranges[ranges.length - 1]?.color ?? '#FCD116';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let idx = ranges.length - 1; idx >= 0; idx--) {
+    const band = ranges[idx];
+    const bandH = band.y1 - band.y0;
+    const rows = Math.max(1, band.subRows);
+    const rowH = bandH / rows;
+    const teeth = 28;
+    const toothW = size / teeth;
+
+    for (let r = rows - 1; r >= 0; r--) {
+      const topY = band.y0 + r * rowH;
+      const botY = topY + rowH + Math.min(18, rowH * 0.28);
+
+      // Subtle contact shadow below each fringed row
+      ctx.save();
+      ctx.fillStyle = 'rgba(20, 10, 18, 0.2)';
+      ctx.beginPath();
+      ctx.moveTo(0, topY);
+      ctx.lineTo(size, topY);
+      ctx.lineTo(size, botY + 3);
+      for (let t = teeth; t >= 0; t--) {
+        const tx = t * toothW;
+        const notch = t % 2 === 0 ? botY + 4 : botY - rowH * 0.24;
+        ctx.lineTo(tx, notch);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Main fringed crepe row
+      ctx.fillStyle = band.color;
+      ctx.beginPath();
+      ctx.moveTo(0, topY);
+      ctx.lineTo(size, topY);
+      ctx.lineTo(size, botY);
+      for (let t = teeth; t >= 0; t--) {
+        const tx = t * toothW;
+        const jitter = (((t * 17 + r * 31 + idx * 13) % 7) - 3) * 1.6;
+        const notch = t % 2 === 0 ? botY + jitter : botY - rowH * 0.26 + jitter;
+        ctx.lineTo(tx, notch);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp vertical fringe cut lines
+      ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+      ctx.lineWidth = 1.5;
+      for (let t = 1; t < teeth; t++) {
+        const tx = t * toothW;
+        ctx.beginPath();
+        ctx.moveTo(tx, topY + rowH * 0.45);
+        ctx.lineTo(tx + ((t % 2) * 2 - 1) * 1.5, botY - rowH * 0.14);
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+/** Remaps UVs on ExtrudeGeometry so horizontal bands map cleanly 0..1 vertically everywhere */
+function normalizePlanarUVs(geom: THREE.BufferGeometry): void {
+  geom.computeBoundingBox();
+  const bb = geom.boundingBox!;
+  const spanX = Math.max(0.01, bb.max.x - bb.min.x);
+  const spanY = Math.max(0.01, bb.max.y - bb.min.y);
+  const posAttr = geom.attributes.position as THREE.BufferAttribute;
+  const uvAttr = geom.attributes.uv as THREE.BufferAttribute;
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const u = (posAttr.getX(i) - bb.min.x) / spanX;
+    const v = (posAttr.getY(i) - bb.min.y) / spanY;
+    uvAttr.setXY(i, u, v);
+  }
+  uvAttr.needsUpdate = true;
+}
+
+/**
+ * Classic Boxy Rainbow Mexican Burrito Piñata (facing left -X)
+ * Closely matched to reference photo:
+ * - Ears: Red -> Orange -> Yellow
+ * - Head & Neck: Yellow -> Orange -> Red (with yellow cheek stars) -> Purple collar
+ * - White snout with purple rim, nostrils, curved smile
+ * - Torso: Sky Blue (stars) -> Kelly Green (stars) -> Yellow belly
+ * - Legs: Yellow -> Orange -> Red -> Purple -> Charcoal hooves
+ * - Draped purple/yellow starry saddle blanket + turquoise spiky mane + rainbow tail
+ */
 function buildBurritoPinata(): BuiltPinata {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const palette = ['#EC4899', '#FACC15', '#1ABCFE', '#0ACF83', '#F24E1E', '#A259FF'];
-  const stripeMat = getCrepeMaterial(palette, { rows: 18, repeatX: 2, repeatY: 1, seed: 420 });
-  const snoutMat = getCrepeMaterial(['#fff2df'], { rows: 10, seed: 421 });
-  const hoofMat = new THREE.MeshStandardMaterial({ color: '#24172b', roughness: 0.85 });
+  const palette = ['#E51D2E', '#FF6B1A', '#FCD116', '#0EA5E9', '#16A34A', '#6D28D9'];
   const detachableParts: DetachablePart[] = [];
+  const fringePools: PeelableFringePool[] = [];
+  const streamers: StreamerRibbon[] = [];
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 1.0, 14, 24), stripeMat);
-  torso.rotation.z = Math.PI / 2;
+  // 1) Materials with exact reference-image horizontal crepe bands
+  const earMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      drawCrepeBands(ctx, size, [
+        { color: '#E51D2E', end: 0.36, subRows: 2 },
+        { color: '#FF6B1A', end: 0.72, subRows: 2 },
+        { color: '#FCD116', end: 1.0, subRows: 2 },
+      ]);
+    },
+    '#FF6B1A',
+    4201,
+    { rows: 14 },
+  );
+
+  const headNeckMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      drawCrepeBands(ctx, size, [
+        { color: '#FCD116', end: 0.17, subRows: 2 },
+        { color: '#FF6B1A', end: 0.38, subRows: 2 },
+        { color: '#E51D2E', end: 0.74, subRows: 3 },
+        { color: '#6D28D9', end: 1.0, subRows: 2 },
+      ]);
+    },
+    '#E51D2E',
+    4202,
+    { rows: 18 },
+  );
+
+  const torsoMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      drawCrepeBands(ctx, size, [
+        { color: '#6D28D9', end: 0.16, subRows: 1 },
+        { color: '#0EA5E9', end: 0.54, subRows: 3 },
+        { color: '#16A34A', end: 0.84, subRows: 2 },
+        { color: '#FCD116', end: 1.0, subRows: 1 },
+      ]);
+      // Scattered festive stars on blue chest/flank & green belly (matching reference)
+      drawStar5(ctx, size * 0.14, size * 0.44, 24, 10, '#FF6B1A', -0.2);
+      drawStar5(ctx, size * 0.28, size * 0.48, 22, 9, '#FF6B1A', 0.15);
+      drawStar5(ctx, size * 0.48, size * 0.45, 22, 9, '#16A34A', -0.1);
+      drawStar5(ctx, size * 0.55, size * 0.4, 24, 10, '#FF6B1A', 0.25);
+      drawStar5(ctx, size * 0.62, size * 0.68, 20, 8, '#FF6B1A', 0.1);
+      drawStar5(ctx, size * 0.74, size * 0.74, 18, 8, '#FCD116', -0.25);
+      drawStar5(ctx, size * 0.35, size * 0.72, 18, 8, '#FCD116', 0.3);
+    },
+    '#0EA5E9',
+    4203,
+    { rows: 18 },
+  );
+
+  const legMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      drawCrepeBands(ctx, size, [
+        { color: '#FCD116', end: 0.22, subRows: 2 },
+        { color: '#FF6B1A', end: 0.46, subRows: 2 },
+        { color: '#E51D2E', end: 0.68, subRows: 2 },
+        { color: '#6D28D9', end: 0.86, subRows: 2 },
+        { color: '#222024', end: 1.0, subRows: 1 },
+      ]);
+    },
+    '#FF6B1A',
+    4204,
+    { rows: 16 },
+  );
+
+  const saddleMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      // Deep purple border frame
+      ctx.fillStyle = '#6D28D9';
+      ctx.fillRect(0, 0, size, size);
+      // Yellow inner blanket panel
+      const pad = size * 0.16;
+      ctx.fillStyle = '#FCD116';
+      ctx.fillRect(pad, pad, size - pad * 2, size - pad * 2);
+
+      // Multicolor polka dots along purple border
+      const dotColors = ['#E51D2E', '#0EA5E9', '#16A34A', '#FF6B1A', '#FCD116'];
+      let dIdx = 0;
+      for (let i = 0; i <= 7; i++) {
+        const t = pad * 0.5 + (i / 7) * (size - pad);
+        for (const [dx, dy] of [
+          [t, pad * 0.5],
+          [t, size - pad * 0.5],
+          [pad * 0.5, t],
+          [size - pad * 0.5, t],
+        ]) {
+          ctx.fillStyle = dotColors[dIdx++ % dotColors.length];
+          ctx.beginPath();
+          ctx.arc(dx, dy, 13, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Large central red star + surrounding tiny green & blue stars
+      drawStar5(ctx, size * 0.5, size * 0.5, size * 0.2, size * 0.082, '#E51D2E');
+      const miniStars: Array<[number, number, string]> = [
+        [0.27, 0.29, '#16A34A'],
+        [0.73, 0.29, '#0EA5E9'],
+        [0.27, 0.71, '#0EA5E9'],
+        [0.73, 0.71, '#16A34A'],
+        [0.5, 0.24, '#FF6B1A'],
+        [0.5, 0.76, '#FF6B1A'],
+      ];
+      for (const [mx, my, col] of miniStars) {
+        drawStar5(ctx, size * mx, size * my, 22, 9, col);
+      }
+    },
+    '#6D28D9',
+    4205,
+    { rows: 12 },
+  );
+
+  const snoutWhiteMat = getCrepeMaterial(['#F4F4F6', '#E5E7EB'], { rows: 10, seed: 4211 });
+  const purpleCollarMat = getCrepeMaterial(['#6D28D9'], { rows: 8, seed: 4212 });
+  const blueManeMat = getCrepeMaterial(['#0EA5E9', '#1D4ED8'], { rows: 8, seed: 4213 });
+  const redTrimMat = new THREE.MeshStandardMaterial({ color: '#E51D2E', roughness: 0.75 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.35 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1B171A', roughness: 0.35 });
+  const yellowStarMat = new THREE.MeshStandardMaterial({ color: '#FCD116', roughness: 0.55 });
+
+  // 2) Boxy Folded-Cardboard Torso (facing left -X)
+  const torsoDepth = 0.72;
+  const torsoShape = new THREE.Shape();
+  torsoShape.moveTo(-0.74, -0.44);
+  torsoShape.lineTo(0.84, -0.42);
+  torsoShape.quadraticCurveTo(0.96, -0.42, 0.96, -0.26);
+  torsoShape.lineTo(0.94, 0.32);
+  torsoShape.quadraticCurveTo(0.92, 0.48, 0.72, 0.48);
+  torsoShape.lineTo(-0.7, 0.46);
+  torsoShape.quadraticCurveTo(-0.88, 0.44, -0.88, 0.24);
+  torsoShape.lineTo(-0.88, -0.24);
+  torsoShape.quadraticCurveTo(-0.88, -0.44, -0.74, -0.44);
+  torsoShape.closePath();
+
+  const torsoGeom = new THREE.ExtrudeGeometry(torsoShape, {
+    depth: torsoDepth,
+    bevelEnabled: true,
+    bevelThickness: 0.045,
+    bevelSize: 0.035,
+    bevelSegments: 2,
+    curveSegments: 16,
+  });
+  torsoGeom.translate(0, 0, -torsoDepth / 2);
+  normalizePlanarUVs(torsoGeom);
+
+  const torso = new THREE.Mesh(torsoGeom, torsoMat);
   torso.castShadow = true;
+  torso.receiveShadow = true;
   bodyGroup.add(torso);
-  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#EC4899', detached: false });
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#0EA5E9', detached: false });
 
-  // 4 legs (front pair detaches at stage 2, back pair at stage 3)
+  const torsoFringes = createPerimeterFringes(torsoShape, '#0EA5E9', torsoDepth + 0.04, 42);
+  bodyGroup.add(torsoFringes.mesh);
+  fringePools.push(torsoFringes.pool);
+
+  // 3) 4 Sturdy Boxy Rainbow Legs with Charcoal Hooves
+  const legGeom = new THREE.CylinderGeometry(0.185, 0.145, 0.86, 4);
+  legGeom.rotateY(Math.PI / 4);
+  // Normalize vertical UV cleanly 0..1 on the square leg prism
+  {
+    const pos = legGeom.attributes.position as THREE.BufferAttribute;
+    const uv = legGeom.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setY(i, (pos.getY(i) + 0.43) / 0.86);
+    }
+    uv.needsUpdate = true;
+  }
+
   const legSpecs: Array<{ pos: [number, number, number]; detachAt: 2 | 3 }> = [
-    { pos: [0.52, -0.68, 0.24], detachAt: 2 },
-    { pos: [0.52, -0.68, -0.24], detachAt: 2 },
-    { pos: [-0.55, -0.68, 0.24], detachAt: 3 },
-    { pos: [-0.55, -0.68, -0.24], detachAt: 3 },
+    { pos: [-0.52, -0.82, 0.2], detachAt: 2 },
+    { pos: [-0.52, -0.82, -0.2], detachAt: 2 },
+    { pos: [0.62, -0.82, 0.2], detachAt: 3 },
+    { pos: [0.62, -0.82, -0.2], detachAt: 3 },
   ];
   for (const spec of legSpecs) {
     const [lx, ly, lz] = spec.pos;
-    const legGrp = new THREE.Group();
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.85, 14), stripeMat);
-    leg.position.set(lx, ly, lz);
-    leg.castShadow = true;
-    legGrp.add(leg);
+    const legMesh = new THREE.Mesh(legGeom, legMat);
+    legMesh.position.set(lx, ly, lz);
+    legMesh.scale.set(1.12, 1, 0.92);
+    legMesh.castShadow = true;
+    legMesh.receiveShadow = true;
+    bodyGroup.add(legMesh);
 
-    const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 0.16, 14), hoofMat);
-    hoof.position.set(lx, ly - 0.44, lz);
-    legGrp.add(hoof);
-    bodyGroup.add(legGrp);
-
-    const stump = createCardboardStump(0.18, spec.detachAt === 3, palette);
-    stump.position.set(lx, -0.54, lz);
+    const stump = createCardboardStump(0.17, spec.detachAt === 3, palette);
+    stump.position.set(lx, -0.44, lz);
     stump.rotation.x = Math.PI / 2;
     bodyGroup.add(stump);
 
     detachableParts.push({
-      mesh: legGrp,
+      mesh: legMesh,
       detachAtStage: spec.detachAt,
       stumpMesh: stump,
-      color: '#1ABCFE',
+      color: '#FF6B1A',
       detached: false,
     });
   }
 
-  // Head + neck group
+  // 4) Upright Sculpted Neck & Head facing LEFT (-X)
   const headGroup = new THREE.Group();
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.82, 16), stripeMat);
-  neck.position.set(0.75, 0.52, 0);
-  neck.rotation.z = -0.35;
-  neck.castShadow = true;
-  headGroup.add(neck);
+  const neckDepth = 0.56;
+  const headNeckShape = new THREE.Shape();
+  headNeckShape.moveTo(-0.84, 0.26); // chest junction
+  headNeckShape.lineTo(-0.92, 0.62); // front neck/throat
+  headNeckShape.lineTo(-1.14, 0.62); // lower jaw under snout
+  headNeckShape.lineTo(-1.18, 0.98); // bridge of snout
+  headNeckShape.lineTo(-0.82, 1.38); // forehead slope
+  headNeckShape.lineTo(-0.36, 1.38); // crown top
+  headNeckShape.lineTo(-0.16, 0.58); // back of neck
+  headNeckShape.lineTo(-0.14, 0.28); // back shoulder junction
+  headNeckShape.closePath();
 
-  const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, 0.46, 10, 18), stripeMat);
-  head.position.set(1.04, 0.94, 0);
-  head.rotation.z = Math.PI / 2 - 0.25;
-  head.castShadow = true;
-  headGroup.add(head);
+  const headNeckGeom = new THREE.ExtrudeGeometry(headNeckShape, {
+    depth: neckDepth,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.032,
+    bevelSegments: 2,
+  });
+  headNeckGeom.translate(0, 0, -neckDepth / 2);
+  normalizePlanarUVs(headNeckGeom);
 
-  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 14), snoutMat);
-  snout.position.set(1.34, 0.84, 0);
-  snout.scale.set(1.05, 0.9, 0.95);
+  const headNeckMesh = new THREE.Mesh(headNeckGeom, headNeckMat);
+  headNeckMesh.castShadow = true;
+  headNeckMesh.receiveShadow = true;
+  headGroup.add(headNeckMesh);
+
+  // Purple collar cuff wrapping the base of the snout + crisp white blocky snout
+  const snoutCuff = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.44, 0.62), purpleCollarMat);
+  snoutCuff.position.set(-1.16, 0.8, 0);
+  snoutCuff.rotation.z = 0.14;
+  headGroup.add(snoutCuff);
+
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), snoutWhiteMat);
+  snout.position.set(-1.3, 0.78, 0);
+  snout.scale.set(0.82, 1.0, 1.24);
+  snout.castShadow = true;
   headGroup.add(snout);
 
-  const eyeMat = new THREE.MeshStandardMaterial({ color: '#140c1c', roughness: 0.2 });
-  for (const zSign of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), eyeMat);
-    eye.position.set(1.05, 1.06, zSign * 0.22);
-    headGroup.add(eye);
-  }
-  bodyGroup.add(headGroup);
-  detachableParts.push({ mesh: headGroup, detachAtStage: 4, color: '#FACC15', detached: false });
+  // Red stripe accent over the top of the snout cuff
+  const noseBridge = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.06, 0.56), redTrimMat);
+  noseBridge.position.set(-1.18, 1.02, 0);
+  noseBridge.rotation.z = 0.14;
+  headGroup.add(noseBridge);
 
-  // 2 long ears (one detaches at stage 1, second at stage 2)
+  // Two dark oval nostrils on the front face of the white snout (-X)
+  for (const zSign of [-1, 1]) {
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), darkMat);
+    nostril.position.set(-1.49, 0.82, zSign * 0.12);
+    nostril.scale.set(0.5, 1.5, 0.85);
+    headGroup.add(nostril);
+  }
+
+  // Happy black smile, D-shaped eyes, arched eyebrows & yellow cheek stars on BOTH sides
+  const starShape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const r = i % 2 === 0 ? 0.115 : 0.048;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) starShape.moveTo(x, y);
+    else starShape.lineTo(x, y);
+  }
+  starShape.closePath();
+  const cheekStarGeom = new THREE.ShapeGeometry(starShape);
+
+  for (const zSign of [-1, 1]) {
+    const fz = zSign * (neckDepth / 2 + 0.048);
+
+    // Smile curve on side of white snout
+    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.016, 6, 14, Math.PI * 0.85), darkMat);
+    smile.position.set(-1.31, 0.71, zSign * 0.27);
+    smile.rotation.z = Math.PI + 0.3;
+    headGroup.add(smile);
+
+    // White D-shaped eye + dark pupil
+    const sclera = new THREE.Mesh(new THREE.CircleGeometry(0.115, 14, 0, Math.PI), whiteMat);
+    sclera.position.set(-0.74, 1.02, fz);
+    if (zSign < 0) sclera.rotation.y = Math.PI;
+    headGroup.add(sclera);
+
+    const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.052, 10), darkMat);
+    pupil.position.set(-0.75, 1.06, fz + zSign * 0.008);
+    if (zSign < 0) pupil.rotation.y = Math.PI;
+    headGroup.add(pupil);
+
+    // Arched dark eyebrow above eye
+    const brow = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.022, 6, 14, Math.PI * 0.75), darkMat);
+    brow.position.set(-0.72, 1.13, fz + zSign * 0.004);
+    brow.rotation.z = 0.42;
+    headGroup.add(brow);
+
+    // Yellow 5-point cheek star on red band
+    const cheekStar = new THREE.Mesh(cheekStarGeom, yellowStarMat);
+    cheekStar.position.set(-0.48, 0.74, fz + zSign * 0.006);
+    if (zSign < 0) cheekStar.rotation.y = Math.PI;
+    headGroup.add(cheekStar);
+  }
+
+  // Spiky turquoise/blue crepe mane stepping down back of neck
+  for (let i = 0; i < 6; i++) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.24, 4), blueManeMat);
+    spike.position.set(-0.27 + i * 0.032, 1.26 - i * 0.145, 0);
+    spike.rotation.z = -1.28;
+    spike.scale.set(0.85, 1, 1.35);
+    headGroup.add(spike);
+  }
+
+  bodyGroup.add(headGroup);
+  detachableParts.push({ mesh: headGroup, detachAtStage: 4, color: '#E51D2E', detached: false });
+
+  // 5) Two Tall Pointed Ears (Red -> Orange -> Yellow)
+  const earGeom = new THREE.ConeGeometry(0.17, 0.58, 4);
+  earGeom.rotateY(Math.PI / 4);
+  {
+    const pos = earGeom.attributes.position as THREE.BufferAttribute;
+    const uv = earGeom.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setY(i, (pos.getY(i) + 0.29) / 0.58);
+    }
+    uv.needsUpdate = true;
+  }
+
   [-1, 1].forEach((zSign, idx) => {
-    const ear = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.09, 0.48, 8, 12),
-      getCrepeMaterial(['#EC4899', '#A259FF'], { rows: 10, seed: 425 + idx }),
-    );
-    ear.position.set(0.84, 1.44, zSign * 0.16);
-    ear.rotation.z = 0.22;
-    ear.rotation.x = zSign * 0.18;
+    const ear = new THREE.Mesh(earGeom, earMat);
+    ear.position.set(-0.56 + (zSign > 0 ? -0.06 : 0.06), 1.62, zSign * 0.18);
+    ear.rotation.z = 0.2;
+    ear.rotation.x = zSign * 0.1;
+    ear.scale.set(1.18, 1, 0.72);
+    ear.castShadow = true;
     bodyGroup.add(ear);
+
     detachableParts.push({
       mesh: ear,
-      detachAtStage: idx === 0 ? 1 : 2,
-      color: '#EC4899',
+      detachAtStage: idx === 0 ? 2 : 1,
+      color: '#E51D2E',
       detached: false,
     });
   });
 
-  // Saddle blanket detaches at stage 1
-  const saddle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.585, 0.585, 0.62, 22, 1, true, -Math.PI * 0.65, Math.PI * 1.3),
-    getCrepeMaterial(['#FACC15', '#F24E1E', '#1ABCFE'], { rows: 12, seed: 430 }),
+  // 6) Draped Purple & Yellow Starry Saddle Blanket (detaches stage 1)
+  const saddleGroup = new THREE.Group();
+  const saddleTop = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.07, torsoDepth + 0.11), saddleMat);
+  saddleTop.position.set(0.28, 0.495, 0);
+  saddleTop.castShadow = true;
+  saddleGroup.add(saddleTop);
+
+  for (const zSign of [-1, 1]) {
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.54, 0.055), saddleMat);
+    flap.position.set(0.28, 0.24, zSign * (torsoDepth / 2 + 0.052));
+    flap.castShadow = true;
+    saddleGroup.add(flap);
+  }
+  bodyGroup.add(saddleGroup);
+  detachableParts.push({ mesh: saddleGroup, detachAtStage: 1, color: '#6D28D9', detached: false });
+
+  // 7) Short Fringed Rainbow Tail at top-rear of rump (detaches stage 2)
+  const tailCluster = createStreamerCluster(
+    new THREE.Vector3(0.95, 0.4, 0),
+    ['#6D28D9', '#E51D2E', '#FF6B1A', '#0EA5E9', '#FCD116'],
+    6,
+    [0.34, 0.48],
+    0.05,
   );
-  saddle.rotation.z = Math.PI / 2;
-  saddle.rotation.x = Math.PI;
-  bodyGroup.add(saddle);
-  detachableParts.push({ mesh: saddle, detachAtStage: 1, color: '#FACC15', detached: false });
+  tailCluster.group.rotation.z = 0.58;
+  bodyGroup.add(tailCluster.group);
+  streamers.push(...tailCluster.ribbons);
+  detachableParts.push({ mesh: tailCluster.group, detachAtStage: 2, color: '#6D28D9', detached: false });
 
-  const streamers: StreamerRibbon[] = [];
-  const tail = createStreamerCluster(new THREE.Vector3(-1.05, 0.08, 0), palette, 6, [0.75, 1.1], 0.12);
-  bodyGroup.add(tail.group);
-  streamers.push(...tail.ribbons);
-  detachableParts.push({ mesh: tail.group, detachAtStage: 2, color: '#A259FF', detached: false });
+  // Hanging rope knot positioned right behind the neck just like the photo
+  const ropeAttachY = 1.85;
+  const twineMat = new THREE.MeshStandardMaterial({ color: '#c4a472', roughness: 0.94 });
+  const ropeLen = ropeAttachY - 0.46;
+  const neckRope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, ropeLen, 8), twineMat);
+  neckRope.position.set(-0.08, 0.46 + ropeLen / 2, 0);
+  root.add(neckRope);
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 10), twineMat);
+  knot.position.set(-0.08, 0.48, 0);
+  root.add(knot);
 
-  bodyGroup.position.x = -0.15;
-  const ropeAttachY = 1.15;
-  root.add(createVHarness(-0.32, 0.28, 0.52, ropeAttachY));
-
-  const damageGroup = createDamageOverlay(0.75, 0.56, palette);
+  const damageGroup = createDamageOverlay(0.76, torsoDepth / 2 + 0.06, palette);
   bodyGroup.add(damageGroup);
 
   return finalizePinata(
@@ -782,9 +840,9 @@ function buildBurritoPinata(): BuiltPinata {
     damageGroup,
     streamers,
     detachableParts,
-    [],
+    fringePools,
     palette,
-    1.42,
+    1.48,
     ropeAttachY,
   );
 }
@@ -1228,124 +1286,6 @@ function buildCustomPinata(customData: CustomPinataData): BuiltPinata {
   );
 }
 
-function finalizePinata(
-  root: THREE.Group,
-  bodyGroup: THREE.Group,
-  damageGroup: THREE.Group,
-  streamers: StreamerRibbon[],
-  detachableParts: DetachablePart[],
-  fringePools: PeelableFringePool[],
-  palette: string[],
-  hitRadius: number,
-  ropeAttachY: number,
-): BuiltPinata {
-  const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
-  const tmpMatrix = new THREE.Matrix4();
-  const tmpPos = new THREE.Vector3();
-
-  const setDamageStage = (stage: 0 | 1 | 2 | 3 | 4): DetachedPieceSpawn[] => {
-    const spawned: DetachedPieceSpawn[] = [];
-    root.updateMatrixWorld(true);
-
-    const s1 = damageGroup.getObjectByName('damage-stage-1');
-    const s2 = damageGroup.getObjectByName('damage-stage-2');
-    const s3 = damageGroup.getObjectByName('damage-stage-3');
-    if (s1) s1.visible = stage >= 1 && stage < 4;
-    if (s2) s2.visible = stage >= 2 && stage < 4;
-    if (s3) s3.visible = stage >= 3 && stage < 4;
-
-    for (const part of detachableParts) {
-      if (stage === 0) {
-        part.detached = false;
-        part.mesh.visible = true;
-        if (part.stumpMesh) part.stumpMesh.visible = false;
-        continue;
-      }
-
-      if (!part.detached && stage >= part.detachAtStage) {
-        part.detached = true;
-
-        // Capture exact world transform before hiding on the piñata
-        const worldPos = new THREE.Vector3();
-        const worldQuat = new THREE.Quaternion();
-        const worldScale = new THREE.Vector3();
-        part.mesh.getWorldPosition(worldPos);
-        part.mesh.getWorldQuaternion(worldQuat);
-        part.mesh.getWorldScale(worldScale);
-
-        const clone = part.mesh.clone(true);
-        clone.visible = true;
-        spawned.push({
-          mesh: clone,
-          worldPos,
-          worldQuat,
-          worldScale,
-          color: part.color,
-        });
-
-        part.mesh.visible = false;
-        if (part.stumpMesh && stage < 4) {
-          part.stumpMesh.visible = true;
-        }
-      }
-    }
-
-    // Crooked battered tilt as piñata gets wrecked
-    bodyGroup.rotation.z = stage === 0 ? 0 : stage === 1 ? 0.04 : stage === 2 ? -0.09 : 0.17;
-    bodyGroup.rotation.x = stage === 3 ? 0.09 : 0;
-
-    root.visible = stage < 4;
-    return spawned;
-  };
-
-  const peelRandomFringes = (count: number): PeeledFringeSpawn[] => {
-    if (fringePools.length === 0 || count <= 0) return [];
-    root.updateMatrixWorld(true);
-    const out: PeeledFringeSpawn[] = [];
-
-    for (let k = 0; k < count; k++) {
-      const nonEmpty = fringePools.filter((p) => p.aliveIndices.length > 0 && p.inst.visible);
-      if (nonEmpty.length === 0) break;
-      const pool = nonEmpty[Math.floor(Math.random() * nonEmpty.length)];
-      const pickPos = Math.floor(Math.random() * pool.aliveIndices.length);
-      const instIdx = pool.aliveIndices[pickPos];
-      pool.aliveIndices.splice(pickPos, 1);
-
-      pool.inst.getMatrixAt(instIdx, tmpMatrix);
-      tmpPos.setFromMatrixPosition(tmpMatrix);
-      pool.inst.localToWorld(tmpPos);
-      out.push({ worldPos: tmpPos.clone(), color: pool.color });
-
-      pool.inst.setMatrixAt(instIdx, zeroMatrix);
-      pool.inst.instanceMatrix.needsUpdate = true;
-    }
-
-    return out;
-  };
-
-  const dispose = () => {
-    root.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        mesh.geometry?.dispose();
-      }
-    });
-  };
-
-  return {
-    root,
-    bodyGroup,
-    damageGroup,
-    streamers,
-    palette,
-    hitRadius,
-    ropeAttachY,
-    setDamageStage,
-    peelRandomFringes,
-    dispose,
-  };
-}
-
 export function createPinataModel(
   presetId: PinataPresetId,
   customData?: CustomPinataData | null,
@@ -1361,6 +1301,22 @@ export function createPinataModel(
       return buildTacoPinata();
     case 'heart':
       return buildHeartPinata();
+    case 'luchador':
+      return buildLuchadorPinata();
+    case 'dragon':
+      return buildDragonPinata();
+    case 'grinch':
+      return buildGrinchPinata();
+    case 'spiderman':
+      return buildSpidermanPinata();
+    case 'bluey':
+      return buildBlueyPinata();
+    case 'diablito':
+      return buildDiablitoPinata();
+    case 'year2027':
+      return buildYear2027Pinata();
+    case 'ano_viejo':
+      return buildAnoViejoPinata();
     case 'custom':
       if (customData?.imageDataUrl) {
         return buildCustomPinata(customData);

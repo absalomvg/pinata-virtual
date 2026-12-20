@@ -359,22 +359,22 @@ export const YouTubeSongPlayer = forwardRef<YouTubeSongPlayerHandle, YouTubeSong
 
     return (
       <div
-        className={`fixed top-20 left-4 z-20 rounded-2xl bg-[#160d29]/88 backdrop-blur-md border transition-all duration-300 overflow-hidden shadow-xl ${
+        className={`fixed top-20 left-4 z-20 rounded-[8px] bg-[#FBF7EE] border-[2.5px] border-[#261A16] transition-all duration-300 overflow-hidden shadow-[0_8px_18px_rgba(38,26,22,0.35)] ${
           active
-            ? 'border-amber-400/50 opacity-100 scale-100 pointer-events-auto'
-            : 'border-white/10 opacity-0 scale-90 pointer-events-none'
+            ? 'opacity-100 scale-100 pointer-events-auto'
+            : 'opacity-0 scale-90 pointer-events-none'
         }`}
       >
-        <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 bg-black/35 text-[11px] font-bold text-amber-300">
+        <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 bg-[#E5A91A] border-b-2 border-[#261A16] text-[11px] font-extrabold text-[#261A16]">
           <span className="inline-flex items-center gap-1.5">
             <Music2 className={`w-3.5 h-3.5 ${isPlaying ? 'animate-bounce' : ''}`} />
             ¡Dale, dale, dale!
           </span>
-          <span className="text-[10px] text-white/60">{isPlaying ? 'Sonando' : 'Cargando...'}</span>
+          <span className="text-[10px] font-mono uppercase">{isPlaying ? 'Sonando' : 'Cargando...'}</span>
         </div>
-        <div ref={mountRef} className="w-[224px] h-[126px] bg-black" />
+        <div ref={mountRef} className="w-[224px] h-[126px] bg-[#1C1412]" />
         {errorMsg && (
-          <div className="px-2.5 py-1 text-[10px] text-red-300 bg-red-950/60">{errorMsg}</div>
+          <div className="px-2.5 py-1 text-[10px] font-bold text-[#FBF7EE] bg-[#C82829]">{errorMsg}</div>
         )}
       </div>
     );

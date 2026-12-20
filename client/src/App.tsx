@@ -1,16 +1,32 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { normalizeRoomCode, type RoomState } from '../../shared/types';
 import { MobileView } from './controller/MobileView';
+import { HomeView } from './home/HomeView';
 import { HostView } from './host/HostView';
 
-function parseRoute(): { mode: 'host' } | { mode: 'play'; code: string } {
+type AppRoute =
+  | { mode: 'home' }
+  | { mode: 'host'; code: string }
+  | { mode: 'play'; code: string };
+
+function parseRoute(): AppRoute {
   const path = window.location.pathname;
-  const playMatch = path.match(/^\/play(?:\/([A-Za-z0-9]{1,8}))?\/?$/i);
+  const params = new URLSearchParams(window.location.search);
+
+  const hostMatch = path.match(/^\/host\/([A-Za-z0-9-]{1,12})\/?$/i);
+  if (hostMatch) {
+    return { mode: 'host', code: normalizeRoomCode(hostMatch[1]) };
+  }
+
+  const playMatch = path.match(/^\/(?:join|play)(?:\/([A-Za-z0-9-]{1,12}))?\/?$/i);
   if (playMatch) {
-    const params = new URLSearchParams(window.location.search);
-    const code = (playMatch[1] || params.get('code') || '').toUpperCase();
+    const code = normalizeRoomCode(
+      playMatch[1] || params.get('code') || params.get('pin') || '',
+    );
     return { mode: 'play', code };
   }
-  return { mode: 'host' };
+
+  return { mode: 'home' };
 }
 
 class AppErrorBoundary extends React.Component<
@@ -26,19 +42,23 @@ class AppErrorBoundary extends React.Component<
   render() {
     if (this.state.error) {
       return (
-        <div className="min-h-dvh w-full bg-[#120922] text-white flex flex-col items-center justify-center p-6 text-center gap-4">
-          <div className="text-4xl">🪅</div>
-          <h1 className="text-xl font-black">Ocurrió un error inesperado</h1>
-          <p className="text-xs text-white/70 max-w-sm break-words">
-            {this.state.error.message}
-          </p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="px-5 py-2.5 rounded-xl bg-amber-400 text-black font-black text-sm"
-          >
-            Recargar
-          </button>
+        <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex items-center justify-center p-6">
+          <div className="loteria-card max-w-sm w-full">
+            <div className="loteria-card-inner border-[#C82829] p-6 text-center space-y-4">
+              <div className="text-4xl">🪅</div>
+              <h1 className="font-display text-2xl font-black">Ocurrió un error inesperado</h1>
+              <p className="text-xs text-[#665249] break-words">
+                {this.state.error.message}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="loteria-btn px-6 py-2.5 rounded-md bg-[#C82829] text-[#FBF7EE] font-extrabold text-sm uppercase tracking-wider"
+              >
+                Recargar
+              </button>
+            </div>
+          </div>
         </div>
       );
     }
@@ -47,10 +67,83 @@ class AppErrorBoundary extends React.Component<
 }
 
 export const App: React.FC = () => {
-  const route = parseRoute();
+  const [route, setRoute] = useState<AppRoute>(() => parseRoute());
+  const [pendingHostRoom, setPendingHostRoom] = useState<RoomState | null>(null);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPendingHostRoom(null);
+      setRoute(parseRoute());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback((path: string, replace = false) => {
+    if (replace) {
+      window.history.replaceState({}, '', path);
+    } else {
+      window.history.pushState({}, '', path);
+    }
+    setRoute(parseRoute());
+  }, []);
+
+  const handleRoomCreated = useCallback(
+    (state: RoomState) => {
+      setPendingHostRoom(state);
+      navigate(`/host/${state.code}`);
+    },
+    [navigate],
+  );
+
+  const handleJoinRoom = useCallback(
+    (code: string) => {
+      setPendingHostRoom(null);
+      navigate(`/join/${normalizeRoomCode(code)}`);
+    },
+    [navigate],
+  );
+
+  const handleResumeHost = useCallback(
+    (code: string) => {
+      setPendingHostRoom(null);
+      navigate(`/host/${normalizeRoomCode(code)}`);
+    },
+    [navigate],
+  );
+
+  const handleNavigateFromHost = useCallback(
+    (path: string, replace = false) => {
+      setPendingHostRoom(null);
+      navigate(path, replace);
+    },
+    [navigate],
+  );
+
   return (
     <AppErrorBoundary>
-      {route.mode === 'play' ? <MobileView initialRoomCode={route.code} /> : <HostView />}
+      {route.mode === 'host' ? (
+        <HostView
+          key={route.code}
+          roomCode={route.code}
+          initialRoomState={
+            pendingHostRoom?.code === route.code ? pendingHostRoom : null
+          }
+          onNavigate={handleNavigateFromHost}
+        />
+      ) : route.mode === 'play' ? (
+        <MobileView
+          key={`play-${route.code}`}
+          initialRoomCode={route.code}
+          onNavigateHome={() => navigate('/')}
+        />
+      ) : (
+        <HomeView
+          onRoomCreated={handleRoomCreated}
+          onJoinRoom={handleJoinRoom}
+          onResumeHost={handleResumeHost}
+        />
+      )}
     </AppErrorBoundary>
   );
 };
