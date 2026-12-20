@@ -83,7 +83,7 @@ const HOST_STEPS: GuideStep[] = [
     description: (
       <>
         Presiona la barra <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
-        en tu computadora para dar un golpe de prueba en cualquier momento.
+        en tu computadora para dar un golpe de prueba <strong>antes de iniciar la ronda</strong>.
       </>
     ),
   },

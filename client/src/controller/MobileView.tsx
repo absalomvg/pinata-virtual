@@ -198,6 +198,8 @@ export const MobileView: React.FC<MobileViewProps> = ({
     if (!roomState || !playerId) return false;
     return roomState.phase === 'playing' && roomState.activePlayerId === playerId && roomState.turnActive;
   }, [roomState, playerId]);
+  const isMyTurnRef = useRef(isMyTurn);
+  isMyTurnRef.current = isMyTurn;
 
   useEffect(() => {
     if (!isMyTurn && !roomState?.roundIntroEndsAt && !roomState?.turnSongOutro) return;
@@ -297,6 +299,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
   // Keyboard / on-screen strike shared by the Spacebar and the desktop strike button
   const triggerKeyboardStrikeRef = useRef<() => void>(() => {});
   triggerKeyboardStrikeRef.current = () => {
+    if (!isMyTurnRef.current) return;
     const now = performance.now();
     if (now - lastSpaceSwingRef.current < 280) return;
     lastSpaceSwingRef.current = now;
@@ -326,7 +329,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
 
   // Desktop / Meet-Zoom Spacebar swing handler when it is this player's turn
   useEffect(() => {
-    if (!isMyTurn) return;
+    if (!isMyTurn || helpOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return;
       const tag = document.activeElement?.tagName;
@@ -350,7 +353,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [isMyTurn]);
+  }, [isMyTurn, helpOpen]);
 
   // Authenticate Host Remote when arriving via private ?hostRemote=... QR or saved sessionStorage token
   useEffect(() => {

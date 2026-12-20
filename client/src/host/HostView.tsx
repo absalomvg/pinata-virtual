@@ -122,7 +122,7 @@ export const HostView: React.FC<HostViewProps> = ({
     }
     return initial;
   });
-  const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [bgMusicActivated, setBgMusicActivated] = useState(false);
   const [bgMusicPaused, setBgMusicPaused] = useState(false);
   const [musicHovered, setMusicHovered] = useState(false);
   const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
@@ -144,17 +144,20 @@ export const HostView: React.FC<HostViewProps> = ({
   const selectedPresetBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevTurnRunningRef = useRef(false);
   const hasAutoHiddenPanelsRef = useRef(false);
+  const hadTimedTurnRef = useRef(false);
   const lastCutoffTurnStartedAtRef = useRef<number | null>(null);
   const lastOutroEndedAtRef = useRef<number | null>(null);
   const lastLoadedPresetKeyRef = useRef<string>('');
+  const lastDamageStageRef = useRef<number>(0);
   const lastTurnStartedAtRef = useRef<number | null>(null);
   const manualShuffleBeforeTurnRef = useRef(false);
   const roomStateRef = useRef<RoomState | null>(null);
   roomStateRef.current = roomState;
-  const audioUnlockedRef = useRef(audioUnlocked);
-  audioUnlockedRef.current = audioUnlocked;
+  const bgMusicActivatedRef = useRef(bgMusicActivated);
+  bgMusicActivatedRef.current = bgMusicActivated;
   const bgMusicPausedRef = useRef(bgMusicPaused);
   bgMusicPausedRef.current = bgMusicPaused;
+  const isMusicLockedForTurnRef = useRef(false);
 
   const canNativeShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -238,11 +241,13 @@ export const HostView: React.FC<HostViewProps> = ({
   useEffect(() => {
     if (hostStatus !== 'ready' || !roomState || !sceneRef.current) return;
     const key = `${roomState.config.presetId}|${roomState.config.customData?.imageDataUrl?.slice(0, 48) ?? ''}|${roomState.config.customData?.shape ?? ''}`;
-    if (key !== lastLoadedPresetKeyRef.current) {
+    const damageReset = roomState.damageStage < lastDamageStageRef.current;
+    if (key !== lastLoadedPresetKeyRef.current || damageReset) {
       lastLoadedPresetKeyRef.current = key;
       sceneRef.current.loadPinata(roomState.config.presetId, roomState.config.customData);
       sceneRef.current.setDamageStage(roomState.damageStage);
     }
+    lastDamageStageRef.current = roomState.damageStage;
     sceneRef.current.setEvasionDifficulty(roomState.config.evasion);
     sceneRef.current.setStrikeZoneMode(roomState.config.strikeZoneMode ?? 'classic');
     sceneRef.current.setEventTitle(roomState.title);
@@ -305,7 +310,6 @@ export const HostView: React.FC<HostViewProps> = ({
       !cur ||
       (cur.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
     audioRef.current?.unlock();
-    setAudioUnlocked(true);
     audioRef.current?.stopBackgroundMusic();
     audioRef.current?.stopRoundIntro();
 
@@ -434,38 +438,43 @@ export const HostView: React.FC<HostViewProps> = ({
     };
 
     const onRoundIntroStarted = (payload?: { endsAt?: number }) => {
+      setShowVictoryModal(false);
+      lastLoadedPresetKeyRef.current = '';
+      lastDamageStageRef.current = 0;
       audioRef.current?.unlock();
-      setAudioUnlocked(true);
       audioRef.current?.playRoundIntro(payload?.endsAt);
     };
 
     const onMusicControl = (payload: HostMusicControlPayload) => {
+      if (isMusicLockedForTurnRef.current) return;
       if (payload.action === 'toggle_pause') {
-        if (!audioUnlockedRef.current) {
+        if (!bgMusicActivatedRef.current) {
           audioRef.current?.setMuted(false);
           audioRef.current?.setBgMusicMode('playlist');
           audioRef.current?.unlock();
           setBgMusicPaused(false);
-          setAudioUnlocked(true);
+          setBgMusicActivated(true);
         } else {
           setBgMusicPaused((v) => !v);
         }
         return;
       }
       if (payload.action === 'next_track') {
+        audioRef.current?.setMuted(false);
         audioRef.current?.setBgMusicMode('playlist');
         audioRef.current?.unlock();
         audioRef.current?.nextPlaylistTrack();
         setBgMusicPaused(false);
-        setAudioUnlocked(true);
+        setBgMusicActivated(true);
         return;
       }
       if (payload.action === 'select_track' && typeof payload.trackIndex === 'number') {
+        audioRef.current?.setMuted(false);
         audioRef.current?.setBgMusicMode('playlist');
         audioRef.current?.unlock();
         audioRef.current?.selectPlaylistTrack(payload.trackIndex);
         setBgMusicPaused(false);
-        setAudioUnlocked(true);
+        setBgMusicActivated(true);
       }
     };
 
@@ -518,6 +527,7 @@ export const HostView: React.FC<HostViewProps> = ({
       setTurnStarting(false);
       setShowVictoryModal(false);
       hasAutoHiddenPanelsRef.current = false;
+      hadTimedTurnRef.current = false;
       lastCutoffTurnStartedAtRef.current = null;
       lastOutroEndedAtRef.current = null;
       audioRef.current?.stopCelebrationMusic();
@@ -562,7 +572,16 @@ export const HostView: React.FC<HostViewProps> = ({
 
   const triggerTestSwing = useCallback(() => {
     const current = roomStateRef.current;
-    if (!current || current.phase === 'broken') return;
+    if (
+      !current ||
+      current.phase === 'broken' ||
+      current.roundStarted ||
+      current.roundIntroEndsAt !== null ||
+      current.turnActive ||
+      current.turnSongOutro
+    ) {
+      return;
+    }
     audioRef.current?.unlock();
     const power = Number((0.55 + Math.random() * 0.42).toFixed(2));
     const dirX = Math.random() > 0.5 ? 0.85 : -0.85;
@@ -608,8 +627,18 @@ export const HostView: React.FC<HostViewProps> = ({
     selectedPresetBtnRef.current?.scrollIntoView({ block: 'center', behavior: 'auto' });
   }, [pinataPickerOpen]);
 
-  // Spacebar shortcut to test hitting the piñata directly on desktop
+  const canUseHostTestSwing = Boolean(
+    roomState &&
+      roomState.phase !== 'broken' &&
+      !roomState.roundStarted &&
+      roomState.roundIntroEndsAt === null &&
+      !roomState.turnActive &&
+      !roomState.turnSongOutro,
+  );
+
+  // Spacebar shortcut to test hitting the piñata directly on desktop (disabled once round starts)
   useEffect(() => {
+    if (!canUseHostTestSwing) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'Space' &&
@@ -626,7 +655,15 @@ export const HostView: React.FC<HostViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [galleryOpen, helpOpen, remoteQrOpen, closeConfirmOpen, pinataPickerOpen, triggerTestSwing]);
+  }, [
+    canUseHostTestSwing,
+    galleryOpen,
+    helpOpen,
+    remoteQrOpen,
+    closeConfirmOpen,
+    pinataPickerOpen,
+    triggerTestSwing,
+  ]);
 
   const handleUpdateConfig = (patch: Partial<PinataConfig>) => {
     if (!roomState) return;
@@ -683,6 +720,7 @@ export const HostView: React.FC<HostViewProps> = ({
     if (!roomState) return;
     manualShuffleBeforeTurnRef.current = false;
     hasAutoHiddenPanelsRef.current = false;
+    hadTimedTurnRef.current = false;
     lastCutoffTurnStartedAtRef.current = null;
     lastOutroEndedAtRef.current = null;
     setTurnStarting(false);
@@ -706,41 +744,59 @@ export const HostView: React.FC<HostViewProps> = ({
     audioRef.current?.setBgMusicMode('playlist');
   }, []);
 
+  const isMusicLockedForTurn = Boolean(
+    turnStarting ||
+      (roomState &&
+        (roomState.roundIntroEndsAt !== null ||
+          roomState.turnSongOutro ||
+          (roomState.turnActive &&
+            roomState.turnEndsAt !== null &&
+            roomState.phase === 'playing'))),
+  );
+  isMusicLockedForTurnRef.current = isMusicLockedForTurn;
+
   // Manage festive ambient background music:
-  // Plays softly whenever there is NO active YouTube turn song (and piñata isn't broken),
-  // and turns off immediately when the YouTube turn song starts or host pauses it.
+  // - Loops all 4 tracks when activated by the host and not paused.
+  // - Pauses during round intro and active turns so only "¡Dale, dale, dale!" plays.
+  // - When a timed turn finishes, advances to the NEXT track in the list (from 0:00)
+  //   and resumes ONLY if the host had already activated music and hadn't paused it.
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !audioUnlocked || bgMusicPaused) {
-      audio?.stopBackgroundMusic();
+    if (!audio) return;
+
+    if (
+      roomState?.turnActive &&
+      roomState?.turnEndsAt !== null &&
+      roomState?.phase === 'playing'
+    ) {
+      hadTimedTurnRef.current = true;
+    }
+
+    if (isMusicLockedForTurn) {
+      setMusicHovered(false);
+      audio.stopBackgroundMusic();
       return;
     }
-    const isTurnSongPlaying =
-      turnStarting ||
-      Boolean(roomState?.turnSongOutro) ||
-      (Boolean(roomState?.turnActive) &&
-        roomState?.turnEndsAt !== null &&
-        roomState?.phase === 'playing');
-    const isIntroPlaying = Boolean(roomState?.roundIntroEndsAt);
-    const isBroken = roomState?.phase === 'broken';
 
-    if (isTurnSongPlaying || isIntroPlaying || isBroken) {
-      audio.stopBackgroundMusic();
-    } else {
-      audio.startBackgroundMusic();
+    const isBroken = roomState?.phase === 'broken';
+    if (hadTimedTurnRef.current) {
+      hadTimedTurnRef.current = false;
+      if (!isBroken) {
+        audio.nextPlaylistTrack();
+      }
     }
 
-    return () => {
-      // keep playing across minor state updates; cleaned up on unmount below
-    };
+    if (bgMusicActivated && !bgMusicPaused && !isBroken) {
+      audio.startBackgroundMusic();
+    } else {
+      audio.stopBackgroundMusic();
+    }
   }, [
-    audioUnlocked,
+    bgMusicActivated,
     bgMusicPaused,
-    turnStarting,
+    isMusicLockedForTurn,
     roomState?.turnActive,
     roomState?.turnEndsAt,
-    roomState?.turnSongOutro,
-    roomState?.roundIntroEndsAt,
     roomState?.phase,
   ]);
 
@@ -751,9 +807,9 @@ export const HostView: React.FC<HostViewProps> = ({
       roomCode: roomState.code,
       paused: bgMusicPaused,
       currentTrackIndex,
-      unlocked: audioUnlocked,
+      unlocked: bgMusicActivated,
     });
-  }, [roomState?.code, bgMusicPaused, currentTrackIndex, audioUnlocked]);
+  }, [roomState?.code, bgMusicPaused, currentTrackIndex, bgMusicActivated]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -772,7 +828,6 @@ export const HostView: React.FC<HostViewProps> = ({
   const handleStartRound = () => {
     if (!roomState) return;
     audioRef.current?.unlock();
-    setAudioUnlocked(true);
     audioRef.current?.stopBackgroundMusic();
     getSocket().emit('round:start', { roomCode: roomState.code });
   };
@@ -827,24 +882,26 @@ export const HostView: React.FC<HostViewProps> = ({
   }, []);
 
   const toggleBgMusicPaused = () => {
-    if (!audioUnlocked) {
+    if (isMusicLockedForTurn) return;
+    if (!bgMusicActivated) {
       audioRef.current?.setMuted(false);
       audioRef.current?.setBgMusicMode('playlist');
       audioRef.current?.unlock();
       setBgMusicPaused(false);
-      setAudioUnlocked(true);
+      setBgMusicActivated(true);
       return;
     }
     setBgMusicPaused((v) => !v);
   };
 
   const handleNextBgTrack = () => {
+    if (isMusicLockedForTurn) return;
     audioRef.current?.setMuted(false);
     audioRef.current?.setBgMusicMode('playlist');
     audioRef.current?.unlock();
     audioRef.current?.nextPlaylistTrack();
     setBgMusicPaused(false);
-    setAudioUnlocked(true);
+    setBgMusicActivated(true);
   };
 
   const openHostRemoteQr = () => {
@@ -1030,7 +1087,6 @@ export const HostView: React.FC<HostViewProps> = ({
       className="relative w-screen h-dvh overflow-hidden bg-[#1C1412] select-none"
       onClick={() => {
         audioRef.current?.unlock();
-        if (!audioUnlocked) setAudioUnlocked(true);
       }}
     >
       {/* Full-bleed 3D Three.js Stage */}
@@ -1187,25 +1243,37 @@ export const HostView: React.FC<HostViewProps> = ({
           <div
             role="group"
             aria-label="Controles de música de fondo"
-            onMouseEnter={() => setMusicHovered(true)}
+            aria-disabled={isMusicLockedForTurn}
+            onMouseEnter={() => {
+              if (!isMusicLockedForTurn) setMusicHovered(true);
+            }}
             onMouseLeave={() => setMusicHovered(false)}
             className={`loteria-btn inline-flex items-center justify-between gap-1 px-2 py-1.5 rounded-[6px] text-xs font-extrabold sm:w-[152px] min-h-[36px] overflow-hidden ${
-              !audioUnlocked
-                ? 'bg-[#E5A91A] text-[#261A16] hover:bg-[#F3C54D] animate-pulse'
+              isMusicLockedForTurn
+                ? 'opacity-50 cursor-not-allowed pointer-events-auto'
+                : ''
+            } ${
+              !bgMusicActivated
+                ? `bg-[#E5A91A] text-[#261A16] ${isMusicLockedForTurn ? '' : 'hover:bg-[#F3C54D] animate-pulse'}`
                 : bgMusicPaused
-                  ? 'bg-[#FBF7EE] text-[#C82829] hover:bg-[#FCE2E2]'
-                  : 'bg-[#2A7B4F] text-[#FBF7EE] hover:bg-[#389462]'
+                  ? `bg-[#FBF7EE] text-[#C82829] ${isMusicLockedForTurn ? '' : 'hover:bg-[#FCE2E2]'}`
+                  : `bg-[#2A7B4F] text-[#FBF7EE] ${isMusicLockedForTurn ? '' : 'hover:bg-[#389462]'}`
             }`}
           >
-            {!audioUnlocked ? (
+            {!bgMusicActivated ? (
               <button
                 type="button"
+                disabled={isMusicLockedForTurn}
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleBgMusicPaused();
                 }}
-                className="w-full inline-flex items-center justify-between gap-1.5 px-0.5 cursor-pointer"
-                title="Activar música de fondo"
+                className="w-full inline-flex items-center justify-between gap-1.5 px-0.5 cursor-pointer disabled:cursor-not-allowed"
+                title={
+                  isMusicLockedForTurn
+                    ? 'Música de fondo pausada durante el turno'
+                    : 'Activar música de fondo'
+                }
               >
                 <span className="hidden sm:inline truncate">Música</span>
                 <Volume2 className="w-4 h-4 shrink-0" />
@@ -1214,15 +1282,26 @@ export const HostView: React.FC<HostViewProps> = ({
               <>
                 <button
                   type="button"
+                  disabled={isMusicLockedForTurn}
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleBgMusicPaused();
                   }}
-                  className="group/pause flex-1 min-w-0 inline-flex items-center justify-between gap-1.5 cursor-pointer"
-                  title={`${currentTrackTitle} · Clic para ${bgMusicPaused ? 'reanudar' : 'pausar'}`}
-                  aria-label={bgMusicPaused ? 'Reanudar música de fondo' : 'Pausar música de fondo'}
+                  className="group/pause flex-1 min-w-0 inline-flex items-center justify-between gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                  title={
+                    isMusicLockedForTurn
+                      ? 'Música de fondo pausada durante el turno'
+                      : `${currentTrackTitle} · Clic para ${bgMusicPaused ? 'reanudar' : 'pausar'}`
+                  }
+                  aria-label={
+                    isMusicLockedForTurn
+                      ? 'Música de fondo pausada durante el turno'
+                      : bgMusicPaused
+                        ? 'Reanudar música de fondo'
+                        : 'Pausar música de fondo'
+                  }
                 >
-                  {!bgMusicPaused || musicHovered ? (
+                  {!bgMusicPaused || (musicHovered && !isMusicLockedForTurn) ? (
                     <span className="flex-1 min-w-0 overflow-hidden text-left">
                       <span className="animate-music-marquee text-[11px] font-extrabold leading-none">
                         <span className="pr-4">{currentTrackTitle} ·</span>
@@ -1233,7 +1312,7 @@ export const HostView: React.FC<HostViewProps> = ({
                     <span className="hidden sm:inline truncate px-0.5">Música</span>
                   )}
 
-                  {musicHovered ? (
+                  {musicHovered && !isMusicLockedForTurn ? (
                     <span
                       className={`p-1 rounded-[4px] shrink-0 transition-colors ${
                         bgMusicPaused
@@ -1247,30 +1326,26 @@ export const HostView: React.FC<HostViewProps> = ({
                         <Pause className="w-3.5 h-3.5 fill-current" />
                       )}
                     </span>
-                  ) : bgMusicPaused ? (
+                  ) : bgMusicPaused || isMusicLockedForTurn ? (
                     <VolumeX className="w-4 h-4 shrink-0 mr-0.5" />
                   ) : (
                     <Volume2
                       className={`w-4 h-4 shrink-0 mr-0.5 ${
-                        !isTurnRunning &&
-                        !roomState?.roundIntroEndsAt &&
-                        !roomState?.turnSongOutro &&
-                        roomState?.phase !== 'broken'
-                          ? 'animate-music-blink'
-                          : ''
+                        roomState?.phase !== 'broken' ? 'animate-music-blink' : ''
                       }`}
                     />
                   )}
                 </button>
 
-                {musicHovered && (
+                {musicHovered && !isMusicLockedForTurn && (
                   <button
                     type="button"
+                    disabled={isMusicLockedForTurn}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleNextBgTrack();
                     }}
-                    className={`p-1 rounded-[4px] shrink-0 transition-colors cursor-pointer ${
+                    className={`p-1 rounded-[4px] shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed ${
                       bgMusicPaused
                         ? 'bg-[#C82829]/12 text-[#C82829] hover:bg-[#F5B8B8] hover:text-[#7D1415]'
                         : 'bg-white/15 text-[#FBF7EE] hover:bg-[#66CC94] hover:text-[#12291C]'
@@ -1772,17 +1847,17 @@ export const HostView: React.FC<HostViewProps> = ({
           onUpdateConfig={handleUpdateConfig}
           onClose={() => setGalleryOpen(false)}
           bgMusicPaused={bgMusicPaused}
+          bgMusicDisabled={isMusicLockedForTurn}
           onToggleBgMusicPaused={toggleBgMusicPaused}
           currentTrackIndex={currentTrackIndex}
           onSelectPlaylistTrack={(idx) => {
+            if (isMusicLockedForTurn) return;
+            audioRef.current?.setMuted(false);
             audioRef.current?.setBgMusicMode('playlist');
+            audioRef.current?.unlock();
             audioRef.current?.selectPlaylistTrack(idx);
             setBgMusicPaused(false);
-            if (!audioUnlocked) {
-              audioRef.current?.setMuted(false);
-              audioRef.current?.unlock();
-              setAudioUnlocked(true);
-            }
+            setBgMusicActivated(true);
           }}
           onOpenRemoteQr={openHostRemoteQr}
         />

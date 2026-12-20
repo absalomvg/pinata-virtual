@@ -558,7 +558,7 @@ export class RoomManager {
     now: number = Date.now(),
   ): RoomState | null {
     const room = this.rooms.get(normalizeRoomCode(code));
-    if (!room || room.phase === 'broken') return null;
+    if (!room) return null;
     if (room.roundStarted || room.roundIntroEndsAt !== null) return null;
 
     if (!room.players[room.activePlayerIndex]?.connected) {
@@ -568,6 +568,8 @@ export class RoomManager {
       return null;
     }
 
+    // Always hang a brand-new intact piñata & clear any pre-round test swings
+    this.resetPinataForNewRound(room);
     room.phase = 'playing';
     room.turnActive = false;
     room.turnStartedAt = null;
@@ -591,7 +593,8 @@ export class RoomManager {
   /** Host presses the Start Turn button to launch the song & enable the active player's stick */
   startTurn(code: string, durationSec?: number, now: number = Date.now()): RoomState | null {
     const room = this.rooms.get(normalizeRoomCode(code));
-    if (!room || room.phase === 'broken') return null;
+    if (!room) return null;
+    if (room.roundStarted && room.phase === 'broken') return null;
 
     // Ensure a connected player is selected
     if (!room.players[room.activePlayerIndex]?.connected) {
@@ -599,6 +602,14 @@ export class RoomManager {
     }
     if (!room.players[room.activePlayerIndex]?.connected) {
       return this.toPublicState(room);
+    }
+
+    // If starting Turn 1 directly after pre-round test swings, reset piñata fresh first
+    if (
+      !room.roundStarted &&
+      (room.totalHitsReceived > 0 || room.stats.totalSwings > 0 || room.phase === 'broken')
+    ) {
+      this.resetPinataForNewRound(room);
     }
 
     room.phase = 'playing';
@@ -737,13 +748,17 @@ export class RoomManager {
     let playerName = 'Anfitrión';
     let playerColor = '#F24E1E';
 
-    if (!isHostTest) {
+    if (isHostTest) {
+      if (room.roundStarted || room.roundIntroEndsAt !== null || room.turnActive || room.turnSongOutro) {
+        return { ok: false, reason: 'El golpe de prueba se desactiva al iniciar la ronda' };
+      }
+    } else {
+      if (room.roundIntroEndsAt !== null || room.turnSongOutro || !room.turnActive) {
+        return { ok: false, reason: 'Espera a que inicien la canción de tu turno' };
+      }
       const activePlayer = room.players[room.activePlayerIndex];
       if (!activePlayer || activePlayer.id !== playerId) {
         return { ok: false, reason: 'Aún no es tu turno' };
-      }
-      if (!room.turnActive) {
-        return { ok: false, reason: 'Espera a que inicien la canción de tu turno' };
       }
       playerName = activePlayer.name;
       playerColor = activePlayer.color;
@@ -890,24 +905,12 @@ export class RoomManager {
       room.config = { ...room.config, ...configPatch };
     }
 
-    const maxHp = rollDurabilityHp(room.config.durability, this.rng);
-    room.maxHp = maxHp;
-    room.currentHp = maxHp;
-    room.totalHitsReceived = 0;
-    room.pendingSwings.clear();
-    room.stats = emptyStats();
+    this.resetPinataForNewRound(room);
     room.roundStarted = false;
     room.roundIntroEndsAt = null;
     room.turnSongOutro = false;
     room.turnSongOutroEndsAt = null;
     this.stopTurnInternal(room);
-
-    for (const p of room.players) {
-      p.hits = 0;
-      p.misses = 0;
-      p.bestPower = 0;
-      p.totalDamage = 0;
-    }
 
     const hasConnected = room.players.some((p) => p.connected);
     room.phase = hasConnected ? 'playing' : 'lobby';
@@ -999,6 +1002,21 @@ export class RoomManager {
       }
     }
     return removed;
+  }
+
+  private resetPinataForNewRound(room: RoomInternal): void {
+    const maxHp = rollDurabilityHp(room.config.durability, this.rng);
+    room.maxHp = maxHp;
+    room.currentHp = maxHp;
+    room.totalHitsReceived = 0;
+    room.pendingSwings.clear();
+    room.stats = emptyStats();
+    for (const p of room.players) {
+      p.hits = 0;
+      p.misses = 0;
+      p.bestPower = 0;
+      p.totalDamage = 0;
+    }
   }
 
   private stopTurnInternal(room: RoomInternal): void {

@@ -514,4 +514,74 @@ describe('RoomManager', () => {
     expect(customTurn.turnDurationSec).toBe(38);
     expect(customTurn.turnEndsAt).toBe(68_000);
   });
+
+  it('resets pre-round test damage when starting a round and disables host-demo and out-of-turn keyboard swings', () => {
+    const manager = new RoomManager({ rng: () => 0 });
+    const { state } = manager.createRoom('host-1', { config: { durability: 'quick' } });
+    const p1 = manager.joinPlayer(state.code, 's1', 'Ana', '#C82829');
+    const p2 = manager.joinPlayer(state.code, 's2', 'Luis', '#1E6FA8');
+    expect(p1.ok && p2.ok).toBe(true);
+    if (!p1.ok || !p2.ok) return;
+
+    const swingPayload = {
+      power: 0.9,
+      dirX: 1,
+      dirY: 0,
+      peakOmega: 540,
+      peakAccel: 24,
+      source: 'keyboard' as const,
+      timestamp: 1000,
+    };
+
+    // Host test swing works BEFORE round starts and damages the piñata
+    for (let i = 0; i < 3; i++) {
+      const reg = manager.registerSwing(state.code, 'host-demo', swingPayload);
+      expect(reg.ok).toBe(true);
+      if (!reg.ok) return;
+      manager.resolveSwingEvaluation(state.code, {
+        swingId: reg.event.swingId,
+        playerId: 'host-demo',
+        hit: true,
+        sweetSpot: true,
+        power: 0.9,
+      });
+    }
+    const damaged = manager.getRoomState(state.code)!;
+    expect(damaged.totalHitsReceived).toBe(3);
+    expect(damaged.damageStage).toBeGreaterThan(0);
+
+    // Starting the round MUST reset piñata fresh (damageStage 0, 0 hits, clean stats)
+    const intro = manager.startRoundIntro(state.code, 16_000, 10_000)!;
+    expect(intro.totalHitsReceived).toBe(0);
+    expect(intro.damageStage).toBe(0);
+    expect(intro.stats.totalSwings).toBe(0);
+    expect(intro.stats.totalHits).toBe(0);
+
+    // During intro: BOTH host-demo and players' keyboard swings are rejected
+    expect(manager.registerSwing(state.code, 'host-demo', swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p1.playerId, swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p2.playerId, swingPayload).ok).toBe(false);
+
+    // Turn 1 starts: ONLY active player (p1) can swing; host-demo and p2 are blocked
+    manager.tickTimers(26_000);
+    expect(manager.registerSwing(state.code, 'host-demo', swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p2.playerId, swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p1.playerId, swingPayload).ok).toBe(true);
+
+    // During outro: nobody can swing (not host-demo, not p1, not p2)
+    manager.cutoffTurnForSongOutro(state.code, 5, 45_000);
+    expect(manager.registerSwing(state.code, 'host-demo', swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p1.playerId, swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p2.playerId, swingPayload).ok).toBe(false);
+
+    // Between turns (after outro ends, roundStarted is still true): host-demo stays disabled
+    manager.endTurn(state.code, { advance: true });
+    expect(manager.registerSwing(state.code, 'host-demo', swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p1.playerId, swingPayload).ok).toBe(false);
+    expect(manager.registerSwing(state.code, p2.playerId, swingPayload).ok).toBe(false);
+
+    // After restartRound (new piñata), host-demo test swings work again until the next round starts
+    manager.restartRound(state.code);
+    expect(manager.registerSwing(state.code, 'host-demo', swingPayload).ok).toBe(true);
+  });
 });

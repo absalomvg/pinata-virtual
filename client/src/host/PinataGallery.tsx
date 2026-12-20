@@ -30,6 +30,7 @@ interface PinataGalleryProps {
   onUpdateConfig: (patch: Partial<PinataConfig>) => void;
   onClose: () => void;
   bgMusicPaused: boolean;
+  bgMusicDisabled?: boolean;
   onToggleBgMusicPaused: () => void;
   currentTrackIndex: number;
   onSelectPlaylistTrack: (index: number) => void;
@@ -41,6 +42,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   onUpdateConfig,
   onClose,
   bgMusicPaused,
+  bgMusicDisabled = false,
   onToggleBgMusicPaused,
   currentTrackIndex,
   onSelectPlaylistTrack,
@@ -474,8 +476,9 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     </label>
                     <button
                       type="button"
+                      disabled={bgMusicDisabled}
                       onClick={onToggleBgMusicPaused}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-[4px] border-[1.5px] border-[#261A16] text-[10px] font-extrabold uppercase transition ${
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-[4px] border-[1.5px] border-[#261A16] text-[10px] font-extrabold uppercase transition disabled:opacity-50 disabled:cursor-not-allowed ${
                         bgMusicPaused
                           ? 'bg-[#FBF7EE] text-[#C82829]'
                           : 'bg-[#2A7B4F] text-[#FBF7EE]'
@@ -496,13 +499,14 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                         <button
                           key={track.id}
                           type="button"
+                          disabled={bgMusicDisabled}
                           onClick={() => onSelectPlaylistTrack(idx)}
-                          className={`text-left px-2.5 py-1.5 rounded-[4px] border-[1.5px] text-[11px] font-bold transition truncate ${
+                          className={`text-left px-2.5 py-1.5 rounded-[4px] border-[1.5px] text-[11px] font-bold transition truncate disabled:opacity-50 disabled:cursor-not-allowed ${
                             active
                               ? 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]'
                               : 'bg-[#FBF7EE] text-[#261A16] border-[#261A16]/25 hover:border-[#261A16]'
                           }`}
-                          title={track.title}
+                          title={bgMusicDisabled ? 'Pausada durante el turno' : track.title}
                         >
                           {idx + 1}. {track.title}
                         </button>

@@ -175,6 +175,10 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
   const isBroken = roomState.phase === 'broken';
   const isIntroRunning = roomState.roundIntroEndsAt !== null;
   const isOutroRunning = roomState.turnSongOutro;
+  const isMusicLockedForTurn =
+    isIntroRunning ||
+    isOutroRunning ||
+    (roomState.turnActive && roomState.turnEndsAt !== null && roomState.phase === 'playing');
   const isDefaultSong =
     (roomState.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
 
@@ -265,9 +269,11 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
+              disabled={isMusicLockedForTurn}
               onClick={() => onMusicControl('toggle_pause')}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#2A7B4F] text-[#FBF7EE] text-[10px] font-extrabold uppercase border border-[#FBF7EE]/25"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#2A7B4F] text-[#FBF7EE] text-[10px] font-extrabold uppercase border border-[#FBF7EE]/25 disabled:opacity-45 disabled:cursor-not-allowed"
               aria-label={musicState.paused ? 'Reanudar música' : 'Pausar música'}
+              title={isMusicLockedForTurn ? 'Pausada durante el turno' : undefined}
             >
               {musicState.paused || !musicState.unlocked ? (
                 <Play className="w-3 h-3 fill-current" />
@@ -278,10 +284,11 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={isMusicLockedForTurn}
               onClick={() => onMusicControl('next_track')}
-              className="p-1.5 rounded-[4px] bg-[#E5A91A] text-[#261A16] border border-[#261A16]"
+              className="p-1.5 rounded-[4px] bg-[#E5A91A] text-[#261A16] border border-[#261A16] disabled:opacity-45 disabled:cursor-not-allowed"
               aria-label="Siguiente pista"
-              title="Siguiente pista"
+              title={isMusicLockedForTurn ? 'Pausada durante el turno' : 'Siguiente pista'}
             >
               <SkipForward className="w-3.5 h-3.5 fill-current" />
             </button>
@@ -842,8 +849,9 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                   </label>
                   <button
                     type="button"
+                    disabled={isMusicLockedForTurn}
                     onClick={() => onMusicControl('toggle_pause')}
-                    className={`px-2 py-1 rounded-[4px] border-[1.5px] border-[#261A16] text-[10px] font-extrabold uppercase ${
+                    className={`px-2 py-1 rounded-[4px] border-[1.5px] border-[#261A16] text-[10px] font-extrabold uppercase disabled:opacity-45 disabled:cursor-not-allowed ${
                       musicState.paused ? 'bg-[#FBF7EE] text-[#C82829]' : 'bg-[#2A7B4F] text-[#FBF7EE]'
                     }`}
                   >
@@ -857,8 +865,9 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                       <button
                         key={track.id}
                         type="button"
+                        disabled={isMusicLockedForTurn}
                         onClick={() => onMusicControl('select_track', idx)}
-                        className={`text-left px-3 py-2 rounded-[4px] border-[1.5px] text-xs font-bold truncate ${
+                        className={`text-left px-3 py-2 rounded-[4px] border-[1.5px] text-xs font-bold truncate disabled:opacity-45 disabled:cursor-not-allowed ${
                           active
                             ? 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]'
                             : 'bg-[#FBF7EE] text-[#261A16] border-[#261A16]/25'

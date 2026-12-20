@@ -112,6 +112,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
   const audioRef = useRef<HostAudio | null>(null);
   const ytPlayerRef = useRef<YouTubeSongPlayerHandle | null>(null);
   const lastLoadedPresetKeyRef = useRef('');
+  const lastDamageStageRef = useRef<number>(roomState.damageStage);
   const wasSongActiveRef = useRef(false);
   const prevLinkedDevicesRef = useRef(myLinkedDevices);
 
@@ -201,11 +202,13 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
     const scene = sceneRef.current;
     if (!scene) return;
     const key = `${roomState.config.presetId}|${roomState.config.customData?.imageDataUrl?.slice(0, 48) ?? ''}|${roomState.config.customData?.shape ?? ''}`;
-    if (key !== lastLoadedPresetKeyRef.current) {
+    const damageReset = roomState.damageStage < lastDamageStageRef.current;
+    if (key !== lastLoadedPresetKeyRef.current || damageReset) {
       lastLoadedPresetKeyRef.current = key;
       scene.loadPinata(roomState.config.presetId, roomState.config.customData);
       scene.setDamageStage(roomState.damageStage);
     }
+    lastDamageStageRef.current = roomState.damageStage;
     scene.setEvasionDifficulty(roomState.config.evasion);
     scene.setStrikeZoneMode(roomState.config.strikeZoneMode ?? 'classic');
     scene.setEventTitle(roomState.title);
@@ -355,6 +358,9 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
     };
 
     const onRoundIntroStarted = (payload?: { endsAt?: number }) => {
+      setShowVictory(false);
+      lastLoadedPresetKeyRef.current = '';
+      lastDamageStageRef.current = 0;
       if (soundEnabled && musicEnabled) {
         audioRef.current?.unlock();
         audioRef.current?.playRoundIntro(payload?.endsAt);
