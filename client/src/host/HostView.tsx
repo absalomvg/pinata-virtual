@@ -191,6 +191,7 @@ export const HostView: React.FC<HostViewProps> = ({
     }
     sceneRef.current.setEvasionDifficulty(roomState.config.evasion);
     sceneRef.current.setStrikeZoneMode(roomState.config.strikeZoneMode ?? 'classic');
+    sceneRef.current.setEventTitle(roomState.title);
   }, [hostStatus, roomState]);
 
   // Reposition the 3 dynamic strike zone circles on each new turn
@@ -450,12 +451,6 @@ export const HostView: React.FC<HostViewProps> = ({
   const showStageBadge = Boolean(
     roomState && (isTurnRunning || roomState.damageStage > 0),
   );
-  const customRoomTitle =
-    roomState?.title &&
-    roomState.title.trim() !== '' &&
-    roomState.title.trim() !== 'Piñata Virtual'
-      ? roomState.title.trim()
-      : null;
 
   // Auto-close piñata dropdown when a turn starts
   useEffect(() => {
@@ -822,14 +817,6 @@ export const HostView: React.FC<HostViewProps> = ({
                     <Users className="w-3 h-3" />
                     {connectedCount} {connectedCount === 1 ? 'palo de piñata' : 'palos de piñata'}
                   </span>
-                  {customRoomTitle && (
-                    <>
-                      <span>·</span>
-                      <span className="truncate max-w-[160px] text-[#665249]">
-                        {customRoomTitle}
-                      </span>
-                    </>
-                  )}
                 </>
               )}
             </div>

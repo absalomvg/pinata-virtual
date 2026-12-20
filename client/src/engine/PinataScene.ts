@@ -258,6 +258,10 @@ export class PinataScene {
     this.physics.shuffleStrikeZones();
   }
 
+  setEventTitle(title?: string | null): void {
+    this.patio.setEventTitle(title);
+  }
+
   setDamageStage(stage: 0 | 1 | 2 | 3 | 4): void {
     this.lastDamageStage = stage;
     this.pinata?.setDamageStage(stage);
