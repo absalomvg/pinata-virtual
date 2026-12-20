@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   ArrowLeft,
   Bell,
+  Check,
+  Copy,
   Hand,
   LogOut,
   Music2,
+  QrCode,
   RefreshCw,
   ShieldAlert,
   Smartphone,
@@ -15,6 +19,7 @@ import {
   Volume2,
   VolumeX,
   WifiOff,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -41,6 +46,7 @@ import { ScreenWakeLockManager } from './wakeLock';
 
 interface MobileViewProps {
   initialRoomCode: string;
+  initialPair?: { playerId: string; pairToken: string } | null;
   onNavigateHome?: () => void;
 }
 
@@ -50,9 +56,27 @@ const SOUND_OPTIONS: Array<{ id: FeedbackSound; label: string; emoji: string }> 
   { id: 'cowbell', label: 'Cencerro', emoji: '🥁' },
 ];
 
-export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavigateHome }) => {
+export const MobileView: React.FC<MobileViewProps> = ({
+  initialRoomCode,
+  initialPair = null,
+  onNavigateHome,
+}) => {
+  const isTouchDevice = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches),
+    [],
+  );
+
   const [roomCode, setRoomCode] = useState(() => normalizeRoomCode(initialRoomCode).slice(0, 8));
   const [roomPreview, setRoomPreview] = useState<CheckRoomAck | null>(null);
+  const [activePair, setActivePair] = useState<{ playerId: string; pairToken: string } | null>(
+    initialPair,
+  );
+  const [pairToken, setPairToken] = useState<string | null>(initialPair?.pairToken ?? null);
+  const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [pairQrDataUrl, setPairQrDataUrl] = useState('');
+  const [pairLinkCopied, setPairLinkCopied] = useState(false);
   const [name, setName] = useState(() => localStorage.getItem('pinata_player_name') || '');
   const [color, setColor] = useState(
     () => localStorage.getItem('pinata_player_color') || STICK_COLORS[Math.floor(Math.random() * STICK_COLORS.length)],
@@ -68,6 +92,8 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
   const [joining, setJoining] = useState(false);
 
   const [sensorStatus, setSensorStatus] = useState<SensorStatus>('idle');
+  const [hasGyroSignal, setHasGyroSignal] = useState(false);
+  const [spacePulse, setSpacePulse] = useState(false);
   const [motionLevel, setMotionLevel] = useState(0);
   const [lastOutcome, setLastOutcome] = useState<HitResultPayload | null>(null);
   const [flashColor, setFlashColor] = useState<string | null>(null);
@@ -80,13 +106,48 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
   const wakeLockRef = useRef<ScreenWakeLockManager | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const lastSpaceSwingRef = useRef(0);
+  const spacePulseTimerRef = useRef<number | null>(null);
   const prevIsMyTurnRef = useRef(false);
   const sessionRef = useRef<{
     roomCode: string;
     playerId: string;
+    pairToken: string;
     name: string;
     color: string;
   } | null>(null);
+  const myLinkedDevicesRef = useRef(1);
+  const hasGyroSignalRef = useRef(false);
+  hasGyroSignalRef.current = hasGyroSignal;
+
+  const showGyroControls = hasGyroSignal || isTouchDevice;
+
+  const myLinkedDevices = useMemo(() => {
+    if (!roomState || !playerId) return 1;
+    return roomState.players.find((p) => p.id === playerId)?.linkedDevices ?? 1;
+  }, [roomState, playerId]);
+  myLinkedDevicesRef.current = myLinkedDevices;
+
+  const pairUrl = useMemo(() => {
+    if (!roomState?.code || !playerId || !pairToken || typeof window === 'undefined') return '';
+    return `${window.location.origin}/join/${roomState.code}?pair=${encodeURIComponent(
+      `${playerId}.${pairToken}`,
+    )}`;
+  }, [roomState?.code, playerId, pairToken]);
+
+  useEffect(() => {
+    if (!pairModalOpen || !pairUrl) return;
+    let cancelled = false;
+    void QRCode.toDataURL(pairUrl, {
+      width: 320,
+      margin: 2,
+      color: { dark: '#261A16', light: '#ffffff' },
+    }).then((url) => {
+      if (!cancelled) setPairQrDataUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pairModalOpen, pairUrl]);
 
   if (!feedbackRef.current) {
     feedbackRef.current = new MobileFeedbackEngine();
@@ -202,18 +263,32 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
 
   // Desktop / Meet-Zoom Spacebar swing handler when it is this player's turn
   useEffect(() => {
-    if (!isMyTurn) return;
+    if (!isMyTurn || pairModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return;
+      if (e.code !== 'Space') return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (document.activeElement instanceof HTMLButtonElement) {
+        document.activeElement.blur();
+      }
+      e.preventDefault();
+      if (e.repeat) return;
       const now = performance.now();
       if (now - lastSpaceSwingRef.current < 280) return;
       lastSpaceSwingRef.current = now;
-      e.preventDefault();
       feedbackRef.current?.unlock();
       const power = Number((0.62 + Math.random() * 0.36).toFixed(2));
       const dirX = Math.random() > 0.5 ? 0.82 : -0.82;
+      setSpacePulse(true);
+      setMotionLevel(Math.min(1, power));
+      if (spacePulseTimerRef.current !== null) {
+        window.clearTimeout(spacePulseTimerRef.current);
+      }
+      spacePulseTimerRef.current = window.setTimeout(() => {
+        setSpacePulse(false);
+        setMotionLevel(0);
+        spacePulseTimerRef.current = null;
+      }, 160);
       sendSwingRef.current({
         power,
         dirX,
@@ -224,9 +299,19 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
         timestamp: now,
       });
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isMyTurn]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [isMyTurn, pairModalOpen]);
 
   // Socket listeners + automatic resync when phone unlocks / reconnects
   useEffect(() => {
@@ -242,14 +327,18 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
           name: sess.name,
           color: sess.color,
           existingPlayerId: sess.playerId,
+          pairToken: sess.pairToken,
         },
         (ack: JoinPlayerAck) => {
           if (!ack?.ok || !ack.state || !ack.playerId) {
             // Room no longer exists (e.g., host restarted) -> return cleanly to Join screen
             sessionRef.current = null;
+            setPairToken(null);
+            setPairModalOpen(false);
             void wakeLockRef.current?.disable();
             sensorRef.current?.stop();
             setSensorStatus('idle');
+            setHasGyroSignal(false);
             setPlayerId(null);
             setRoomState(null);
             setJoinError(
@@ -257,8 +346,18 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
             );
             return;
           }
-          sessionRef.current = { ...sess, playerId: ack.playerId };
+          const nextToken = ack.pairToken || sess.pairToken;
+          sessionRef.current = {
+            ...sess,
+            playerId: ack.playerId,
+            pairToken: nextToken,
+            name: ack.playerName || sess.name,
+            color: ack.playerColor || sess.color,
+          };
+          setPairToken(nextToken);
           setPlayerId(ack.playerId);
+          if (ack.playerName) setName(ack.playerName);
+          if (ack.playerColor) setColor(ack.playerColor);
           setRoomState(ack.state);
         },
       );
@@ -290,9 +389,12 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
       const sess = sessionRef.current;
       if (sess && !next.players.some((p) => p.id === sess.playerId)) {
         sessionRef.current = null;
+        setPairToken(null);
+        setPairModalOpen(false);
         void wakeLockRef.current?.disable();
         sensorRef.current?.stop();
         setSensorStatus('idle');
+        setHasGyroSignal(false);
         setPlayerId(null);
         setRoomState(null);
         setJoinError('Saliste de la lista de participantes. Puedes volver a entrar cuando gustes.');
@@ -302,7 +404,23 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
     const onHitResult = (result: HitResultPayload) => {
       if (!playerId || result.playerId !== playerId) return;
       setLastOutcome(result);
-      feedbackRef.current?.playHitFeedback(result.outcome, feedbackSound, result.power);
+
+      // Avoid double audio echo when both laptop and mobile are linked to the same turn
+      let shouldPlayAudio = true;
+      if (myLinkedDevicesRef.current > 1) {
+        if (result.source === 'keyboard' && isTouchDevice) {
+          shouldPlayAudio = false;
+        } else if (
+          (result.source === 'gyro' || result.source === 'touch') &&
+          !isTouchDevice &&
+          !hasGyroSignalRef.current
+        ) {
+          shouldPlayAudio = false;
+        }
+      }
+      if (shouldPlayAudio) {
+        feedbackRef.current?.playHitFeedback(result.outcome, feedbackSound, result.power);
+      }
 
       const flash =
         result.outcome === 'break'
@@ -323,9 +441,12 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
 
     const onRoomClosed = (payload: RoomClosedPayload) => {
       sessionRef.current = null;
+      setPairToken(null);
+      setPairModalOpen(false);
       void wakeLockRef.current?.disable();
       sensorRef.current?.stop();
       setSensorStatus('idle');
+      setHasGyroSignal(false);
       setPlayerId(null);
       setRoomState(null);
       setRoomPreview({ exists: false });
@@ -356,6 +477,9 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
   // Cleanup sensors & wake lock on unmount
   useEffect(() => {
     return () => {
+      if (spacePulseTimerRef.current !== null) {
+        window.clearTimeout(spacePulseTimerRef.current);
+      }
       sensorRef.current?.stop();
       void wakeLockRef.current?.disable();
     };
@@ -375,12 +499,91 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
             setMotionLevel(lvl);
           }
         },
+        onSensorSignal: () => setHasGyroSignal(true),
       });
       sensorRef.current.setSensitivity(sensitivity);
     }
     const status = await sensorRef.current.start();
     setSensorStatus(status);
     return status;
+  };
+
+  const handlePairJoin = async () => {
+    if (!activePair) return;
+    const cleanCode = normalizeRoomCode(roomCode);
+    if (cleanCode.length < 4) {
+      setJoinError('El enlace de vinculación no incluye un PIN válido.');
+      return;
+    }
+
+    setJoining(true);
+    setJoinError(null);
+    await activateSensors();
+    void wakeLockRef.current?.enable();
+
+    const socket = getSocket();
+    if (!socket.connected) {
+      socket.connect();
+    }
+    socket.emit(
+      'player:join',
+      {
+        roomCode: cleanCode,
+        name: '',
+        color: '',
+        existingPlayerId: activePair.playerId,
+        pairToken: activePair.pairToken,
+      },
+      (ack: JoinPlayerAck) => {
+        setJoining(false);
+        if (!ack?.ok || !ack.state || !ack.playerId) {
+          void wakeLockRef.current?.disable();
+          setJoinError(
+            ack?.error || 'El enlace de vinculación ya expiró o no es válido.',
+          );
+          return;
+        }
+        const resolvedName = ack.playerName || name || 'Jugador';
+        const resolvedColor = ack.playerColor || color;
+        const resolvedToken = ack.pairToken || activePair.pairToken;
+        sessionRef.current = {
+          roomCode: ack.state.code,
+          playerId: ack.playerId,
+          pairToken: resolvedToken,
+          name: resolvedName,
+          color: resolvedColor,
+        };
+        setName(resolvedName);
+        setColor(resolvedColor);
+        setPairToken(resolvedToken);
+        setActivePair(null);
+        setPlayerId(ack.playerId);
+        setRoomState(ack.state);
+        setFeedbackSound(ack.state.config.defaultSound);
+        feedbackRef.current?.playTurnReady();
+        window.history.replaceState({}, '', `/join/${ack.state.code}`);
+      },
+    );
+  };
+
+  const handleCopyPairLink = async () => {
+    if (!pairUrl) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pairUrl);
+      } else {
+        const input = document.createElement('input');
+        input.value = pairUrl;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+      }
+      setPairLinkCopied(true);
+      window.setTimeout(() => setPairLinkCopied(false), 2000);
+    } catch {
+      setPairLinkCopied(false);
+    }
   };
 
   const handleJoin = async (e: React.FormEvent) => {
@@ -395,7 +598,11 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
     setJoinError(null);
 
     // Must request iOS sensor permission, wake lock & unlock audio directly inside user tap!
-    await activateSensors();
+    if (isTouchDevice) {
+      await activateSensors();
+    } else {
+      feedbackRef.current?.unlock();
+    }
     void wakeLockRef.current?.enable();
 
     const cleanName = name.trim() || `Jugador ${Math.floor(10 + Math.random() * 89)}`;
@@ -421,12 +628,15 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
           setJoinError(ack?.error || 'No pudimos conectarte a la sala.');
           return;
         }
+        const resolvedToken = ack.pairToken || '';
         sessionRef.current = {
           roomCode: ack.state.code,
           playerId: ack.playerId,
+          pairToken: resolvedToken,
           name: cleanName,
           color,
         };
+        setPairToken(resolvedToken || null);
         setPlayerId(ack.playerId);
         setRoomState(ack.state);
         setFeedbackSound(ack.state.config.defaultSound);
@@ -448,9 +658,13 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
       });
     }
     sessionRef.current = null;
+    setPairToken(null);
+    setPairModalOpen(false);
+    setPairQrDataUrl('');
     void wakeLockRef.current?.disable();
     sensorRef.current?.stop();
     setSensorStatus('idle');
+    setHasGyroSignal(false);
     setPlayerId(null);
     setRoomState(null);
     setLastOutcome(null);
@@ -489,8 +703,72 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
     });
   };
 
-  // ---------------- JOIN SCREEN ----------------
+  // ---------------- 1-TAP MOBILE PAIRING SCREEN ----------------
   if (!playerId || !roomState) {
+    if (activePair) {
+      return (
+        <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-x-hidden">
+          <PapelPicadoBanner variant="compact" />
+          <div className="max-w-md w-full mx-auto space-y-4 px-4 pt-3 pb-10 flex-1 flex flex-col justify-center">
+            <div className="loteria-card">
+              <div className="loteria-card-inner border-[#2A7B4F] p-5 text-center space-y-4">
+                <div className="w-14 h-14 rounded-lg bg-[#2A7B4F]/15 border-2 border-[#2A7B4F] mx-auto flex items-center justify-center text-[#2A7B4F]">
+                  <Smartphone className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <span className="kermes-stamp inline-block px-2.5 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wider">
+                    QR Personal · PIN {formatRoomCode(roomCode)}
+                  </span>
+                  <h1 className="font-display text-2xl sm:text-3xl font-black text-[#261A16] leading-tight">
+                    Vincula tu celular a tu turno
+                  </h1>
+                  <p className="text-xs text-[#665249] leading-relaxed">
+                    Conserva tu lugar en la fila y usa tanto el giroscopio de tu celular como la
+                    barra <strong className="text-[#261A16]">Espacio</strong> de tu computadora.
+                  </p>
+                </div>
+
+                {roomPreview?.exists && roomPreview.title && (
+                  <div className="inline-flex items-center gap-1.5 rounded-[4px] px-3 py-1 bg-[#F6ECD6] border border-[#261A16]/25 text-[11px] font-bold text-[#261A16]">
+                    <Users className="w-3.5 h-3.5 text-[#1E6FA8]" />
+                    <span>{roomPreview.title}</span>
+                  </div>
+                )}
+
+                {joinError && (
+                  <div className="rounded-[4px] bg-[#C82829]/12 border-2 border-[#C82829] px-3 py-2 text-xs font-bold text-[#9B1C1C]">
+                    {joinError}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={joining}
+                  onClick={() => void handlePairJoin()}
+                  className="loteria-btn w-full py-3.5 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#2A7B4F] text-[#FBF7EE] disabled:opacity-50"
+                >
+                  {joining ? 'Vinculando...' : '📱 Activar giroscopio y vincular mi turno'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePair(null);
+                    setPairToken(null);
+                    setJoinError(null);
+                    window.history.replaceState({}, '', `/join/${normalizeRoomCode(roomCode)}`);
+                  }}
+                  className="text-xs font-bold text-[#665249] hover:text-[#261A16] underline underline-offset-2 transition"
+                >
+                  Entrar como jugador nuevo
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-x-hidden">
         <PapelPicadoBanner variant="compact" />
@@ -643,7 +921,11 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
                 disabled={joining}
                 className="loteria-btn w-full py-3.5 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#C82829] text-[#FBF7EE] disabled:opacity-50"
               >
-                {joining ? 'Conectando...' : '¡Tomar el palo de piñata y activar giroscopio!'}
+                {joining
+                  ? 'Conectando...'
+                  : isTouchDevice
+                    ? '¡Tomar el palo de piñata y activar giroscopio!'
+                    : '¡Entrar y tomar el palo de piñata!'}
               </button>
             </div>
           </form>
@@ -795,9 +1077,9 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
                       ¡Dale, dale, dale!
                     </h2>
                     <p className="text-xs text-[#665249]">
-                      {sensorStatus === 'active'
+                      {showGyroControls && sensorStatus === 'active'
                         ? 'Agita el celular con fuerza hacia la pantalla'
-                        : 'Toca, desliza o presiona Espacio para golpear'}
+                        : 'Presiona Espacio o haz clic en el panel para golpear'}
                     </p>
                   </div>
 
@@ -830,17 +1112,28 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
                   <div
                     onPointerDown={handlePadPointerDown}
                     onPointerUp={handlePadPointerUp}
-                    className="relative w-full max-w-xs aspect-[4/3] rounded-[8px] bg-[#F6ECD6] border-[2.5px] border-[#261A16] shadow-[inset_0_0_0_3px_#FBF7EE,0_5px_0_#261A16] flex flex-col items-center justify-center gap-1.5 active:translate-y-[3px] active:shadow-[inset_0_0_0_3px_#FBF7EE,0_2px_0_#261A16] transition touch-none cursor-pointer"
+                    className={`relative w-full max-w-xs aspect-[4/3] rounded-[8px] bg-[#F6ECD6] border-[2.5px] border-[#261A16] flex flex-col items-center justify-center gap-1.5 transition touch-none cursor-pointer ${
+                      spacePulse
+                        ? 'translate-y-[3px] shadow-[inset_0_0_0_3px_#FBF7EE,0_2px_0_#261A16]'
+                        : 'shadow-[inset_0_0_0_3px_#FBF7EE,0_5px_0_#261A16] active:translate-y-[3px] active:shadow-[inset_0_0_0_3px_#FBF7EE,0_2px_0_#261A16]'
+                    }`}
                   >
                     <div
                       className="absolute inset-3 rounded-[5px] border-2 border-dashed animate-pulse-ring pointer-events-none"
                       style={{ borderColor: color }}
                     />
                     <LoteriaStickArt className="w-16 h-14" />
-                    <div className="loteria-banner text-sm px-3 py-0.5">
-                      {sensorStatus === 'active'
-                        ? 'Agita o desliza'
-                        : 'Toca o Espacio'}
+                    <div className="loteria-banner text-sm px-3 py-0.5 flex items-center gap-1.5">
+                      {showGyroControls && sensorStatus === 'active' ? (
+                        'Agita o desliza'
+                      ) : (
+                        <>
+                          <kbd className="font-mono text-[11px] bg-[#EFE4CC] border border-[#261A16] rounded px-1.5 py-0.5">
+                            Espacio
+                          </kbd>
+                          <span>o clic</span>
+                        </>
+                      )}
                     </div>
                     {/* Live gyro activity bar */}
                     <div className="w-36 h-2 rounded-full bg-white border border-[#261A16] overflow-hidden mt-1">
@@ -871,8 +1164,8 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
                     )}
                   </div>
 
-                  {/* Sensor status banner if HTTPS/permission is missing */}
-                  {sensorStatus !== 'active' && (
+                  {/* Sensor status banner only on mobile/touch devices when inactive */}
+                  {showGyroControls && sensorStatus !== 'active' && (
                     <div className="w-full max-w-xs rounded-[5px] bg-[#E5A91A]/25 border-[1.5px] border-[#261A16] px-2.5 py-2 text-[11px] text-[#261A16] flex items-center justify-between gap-2">
                       <span className="font-semibold text-left leading-tight">
                         {sensorStatus === 'insecure'
@@ -953,9 +1246,9 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
               )}
             </div>
 
-            {/* Bottom controls: Sensitivity & Pass Phone */}
+            {/* Bottom controls: Sensitivity, Pair Mobile QR & Pass Phone */}
             <div className="space-y-2 z-10 kermes-perf pt-2.5">
-              {isMyTurn && sensorStatus === 'active' && (
+              {isMyTurn && showGyroControls && sensorStatus === 'active' && (
                 <div className="flex items-center justify-between bg-[#F6ECD6] border-[1.5px] border-[#261A16]/30 rounded-[4px] px-2.5 py-1.5 text-[11px]">
                   <span className="text-[#665249] font-bold">Sensibilidad:</span>
                   <div className="flex gap-1">
@@ -990,6 +1283,23 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
                 </button>
               )}
 
+              {pairToken && !isTouchDevice && (
+                <button
+                  type="button"
+                  onClick={() => setPairModalOpen(true)}
+                  className={`loteria-btn w-full py-2 rounded-[4px] text-[11px] font-extrabold uppercase tracking-wide flex items-center justify-center gap-1.5 ${
+                    myLinkedDevices > 1
+                      ? 'bg-[#2A7B4F] text-[#FBF7EE]'
+                      : 'bg-[#E3EFF5] text-[#1E6FA8]'
+                  }`}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  {myLinkedDevices > 1
+                    ? '✓ Celular vinculado (ver QR)'
+                    : 'Vincular mi celular (QR)'}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleLeaveRoom}
@@ -1002,6 +1312,84 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
           </div>
         </div>
       </div>
+
+      {/* Personal QR Pairing Modal (Desktop -> Mobile) */}
+      {pairModalOpen && pairUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-[#261A16]/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setPairModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xs loteria-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="loteria-card-inner border-[#1E6FA8] p-4 text-center space-y-3">
+              <div className="flex items-start justify-between gap-2 text-left">
+                <div>
+                  <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
+                    Usa tu celular en este turno
+                  </h3>
+                  <p className="text-[11px] text-[#665249] mt-0.5 leading-snug">
+                    Escanea con tu celular para agitarlo sin perder tu lugar en la fila.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPairModalOpen(false)}
+                  aria-label="Cerrar QR de vinculación"
+                  className="p-1.5 rounded-[4px] bg-[#EFE4CC] hover:bg-[#E5A91A] border border-[#261A16] text-[#261A16] shrink-0 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] border text-[10px] font-extrabold uppercase tracking-wide ${
+                  myLinkedDevices > 1
+                    ? 'bg-[#2A7B4F]/15 border-[#2A7B4F] text-[#1F5F3D]'
+                    : 'bg-[#F6ECD6] border-[#261A16]/25 text-[#665249]'
+                }`}
+              >
+                {myLinkedDevices > 1
+                  ? '✓ Celular conectado · ambos controles activos'
+                  : 'Esperando escaneo desde tu celular'}
+              </div>
+
+              {pairQrDataUrl && (
+                <div className="bg-white rounded-[6px] border-2 border-[#261A16] p-2.5">
+                  <img
+                    src={pairQrDataUrl}
+                    alt="QR personal para vincular tu celular"
+                    className="w-full h-auto"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPairLink()}
+                  className={`loteria-btn flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-[4px] text-[11px] font-extrabold uppercase ${
+                    pairLinkCopied
+                      ? 'bg-[#2A7B4F] text-[#FBF7EE]'
+                      : 'bg-[#1E6FA8] text-[#FBF7EE]'
+                  }`}
+                >
+                  {pairLinkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {pairLinkCopied ? '¡Copiado!' : 'Copiar link'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPairModalOpen(false)}
+                  className="loteria-btn py-2 px-3 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-[11px] font-extrabold uppercase"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

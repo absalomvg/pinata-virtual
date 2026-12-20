@@ -255,4 +255,121 @@ describe('RoomManager', () => {
     expect(manager.checkRoom(state.code)).toEqual({ exists: false });
     expect(manager.getRoomState(state.code)).toBeNull();
   });
+
+  it('pairs a second device with pairToken for dual control without leaking pairToken', () => {
+    const manager = new RoomManager({ rng: () => 0.1 });
+    const { state } = manager.createRoom('host-1', { title: 'Meet' });
+
+    const laptop = manager.joinPlayer(state.code, 'sock-laptop', 'Ana', '#C82829');
+    expect(laptop.ok).toBe(true);
+    if (!laptop.ok) return;
+
+    // pairToken must never be exposed in public RoomState
+    expect('pairToken' in laptop.state.players[0]).toBe(false);
+    expect(laptop.state.players[0].linkedDevices).toBe(1);
+
+    // Invalid pairToken is rejected without duplicating or hijacking
+    const badPair = manager.joinPlayer(
+      state.code,
+      'sock-phone',
+      '',
+      '',
+      laptop.playerId,
+      'bad-token',
+    );
+    expect(badPair.ok).toBe(false);
+    expect(manager.getRoomState(state.code)?.players.length).toBe(1);
+    expect(manager.isPlayerSocket(state.code, laptop.playerId, 'sock-phone')).toBe(false);
+
+    // Valid pairToken links phone socket to the same player
+    const phone = manager.joinPlayer(
+      state.code,
+      'sock-phone',
+      '',
+      '',
+      laptop.playerId,
+      laptop.pairToken,
+    );
+    expect(phone.ok).toBe(true);
+    if (!phone.ok) return;
+    expect(phone.playerId).toBe(laptop.playerId);
+    expect(phone.playerName).toBe('Ana');
+    expect(phone.playerColor).toBe('#C82829');
+    expect(phone.state.players.length).toBe(1);
+    expect(phone.state.players[0].linkedDevices).toBe(2);
+    expect(manager.isPlayerSocket(state.code, laptop.playerId, 'sock-laptop')).toBe(true);
+    expect(manager.isPlayerSocket(state.code, laptop.playerId, 'sock-phone')).toBe(true);
+    expect(manager.isActivePlayerSocket(state.code, 'sock-laptop')).toBe(true);
+    expect(manager.isActivePlayerSocket(state.code, 'sock-phone')).toBe(true);
+
+    // Both keyboard and gyro swings succeed and preserve source on HitResultPayload
+    manager.startTurn(state.code, 40, 1000);
+    const kSwing = manager.registerSwing(state.code, laptop.playerId, {
+      power: 0.7,
+      dirX: 0.8,
+      dirY: -0.1,
+      peakOmega: 440,
+      peakAccel: 19,
+      source: 'keyboard',
+      timestamp: 1500,
+    });
+    expect(kSwing.ok).toBe(true);
+    if (!kSwing.ok) return;
+    const kRes = manager.resolveSwingEvaluation(state.code, {
+      swingId: kSwing.event.swingId,
+      playerId: laptop.playerId,
+      hit: true,
+      sweetSpot: false,
+      power: 0.7,
+    });
+    expect(kRes?.result.source).toBe('keyboard');
+
+    const gSwing = manager.registerSwing(state.code, laptop.playerId, {
+      power: 0.85,
+      dirX: -0.7,
+      dirY: 0,
+      peakOmega: 560,
+      peakAccel: 26,
+      source: 'gyro',
+      timestamp: 2200,
+    });
+    expect(gSwing.ok).toBe(true);
+    if (!gSwing.ok) return;
+    const gRes = manager.resolveSwingEvaluation(state.code, {
+      swingId: gSwing.event.swingId,
+      playerId: laptop.playerId,
+      hit: true,
+      sweetSpot: false,
+      power: 0.85,
+    });
+    expect(gRes?.result.source).toBe('gyro');
+  });
+
+  it('keeps player connected and turn active on partial disconnect until last socket drops', () => {
+    const manager = new RoomManager({ rng: () => 0.2 });
+    const { state } = manager.createRoom('host-1');
+
+    const laptop = manager.joinPlayer(state.code, 'sock-laptop', 'Sofi', '#1E6FA8');
+    expect(laptop.ok).toBe(true);
+    if (!laptop.ok) return;
+
+    manager.joinPlayer(state.code, 'sock-phone', '', '', laptop.playerId, laptop.pairToken);
+    manager.startTurn(state.code, 40, 1000);
+
+    // Laptop closes -> phone stays connected and turn remains active!
+    const firstDrop = manager.disconnectSocket('sock-laptop');
+    expect(firstDrop).not.toBeNull();
+    expect(firstDrop!.state.players[0].connected).toBe(true);
+    expect(firstDrop!.state.players[0].linkedDevices).toBe(1);
+    expect(firstDrop!.state.activePlayerId).toBe(laptop.playerId);
+    expect(firstDrop!.state.turnActive).toBe(true);
+
+    // Phone drops too -> player becomes disconnected and turn stops
+    const secondDrop = manager.disconnectSocket('sock-phone');
+    expect(secondDrop).not.toBeNull();
+    expect(secondDrop!.state.players[0].connected).toBe(false);
+    expect(secondDrop!.state.players[0].linkedDevices).toBe(0);
+    expect(secondDrop!.state.activePlayerId).toBeNull();
+    expect(secondDrop!.state.turnActive).toBe(false);
+  });
 });

@@ -203,15 +203,19 @@ export class SwingDetector {
 export class MobileSensorController {
   private detector = new SwingDetector();
   private listening = false;
+  private hasEmittedSignal = false;
   private onSwing: (swing: SwingPayload) => void;
   private onMotionLevel?: (level: number) => void;
+  private onSensorSignal?: () => void;
 
   constructor(callbacks: {
     onSwing: (swing: SwingPayload) => void;
     onMotionLevel?: (level: number) => void;
+    onSensorSignal?: () => void;
   }) {
     this.onSwing = callbacks.onSwing;
     this.onMotionLevel = callbacks.onMotionLevel;
+    this.onSensorSignal = callbacks.onSensorSignal;
   }
 
   setSensitivity(sensitivity: SensorSensitivity): void {
@@ -256,6 +260,7 @@ export class MobileSensorController {
       this.listening = false;
     }
     this.detector.reset();
+    this.hasEmittedSignal = false;
   }
 
   /** Re-binds devicemotion listener after mobile screen unlock / foreground resume */
@@ -264,6 +269,7 @@ export class MobileSensorController {
     window.removeEventListener('devicemotion', this.handleMotion);
     window.addEventListener('devicemotion', this.handleMotion, { passive: true });
     this.detector.reset();
+    this.hasEmittedSignal = false;
   }
 
   private handleMotion = (event: DeviceMotionEvent): void => {
@@ -281,6 +287,19 @@ export class MobileSensorController {
     if (ax === 0 && ay === 0 && az === 0 && accG) {
       const magG = Math.hypot(accG.x ?? 0, accG.y ?? 0, accG.z ?? 0);
       ax = Math.max(0, Math.abs(magG - 9.81));
+    }
+
+    if (
+      !this.hasEmittedSignal &&
+      (Math.abs(alpha) > 0.01 ||
+        Math.abs(beta) > 0.01 ||
+        Math.abs(gamma) > 0.01 ||
+        Math.abs(ax) > 0.01 ||
+        Math.abs(ay) > 0.01 ||
+        Math.abs(az) > 0.01)
+    ) {
+      this.hasEmittedSignal = true;
+      this.onSensorSignal?.();
     }
 
     const level = Math.min(1, Math.hypot(alpha, beta, gamma) / 620);

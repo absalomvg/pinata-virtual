@@ -16,7 +16,8 @@ import {
 } from '../../shared/types.js';
 
 interface PlayerInternal extends PlayerInfo {
-  socketId: string | null;
+  socketIds: Set<string>;
+  pairToken: string;
 }
 
 interface PendingSwing {
@@ -167,11 +168,24 @@ export class RoomManager {
     return Boolean(room && room.hostSocketId === socketId);
   }
 
+  private tokensEqual(expected: string, provided: string): boolean {
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(String(provided || ''), 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
   isActivePlayerSocket(rawCode: string, socketId: string): boolean {
     const room = this.rooms.get(normalizeRoomCode(rawCode));
     if (!room) return false;
     const active = room.players[room.activePlayerIndex];
-    return Boolean(active && active.connected && active.socketId === socketId);
+    return Boolean(active && active.connected && active.socketIds.has(socketId));
+  }
+
+  isPlayerSocket(rawCode: string, playerId: string, socketId: string): boolean {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) return false;
+    const player = room.players.find((p) => p.id === playerId);
+    return Boolean(player && player.socketIds.has(socketId));
   }
 
   closeRoom(rawCode: string): boolean {
@@ -181,7 +195,8 @@ export class RoomManager {
   getPlayerSocketId(rawCode: string, playerId: string): string | null {
     const room = this.rooms.get(normalizeRoomCode(rawCode));
     if (!room) return null;
-    return room.players.find((p) => p.id === playerId)?.socketId ?? null;
+    const first = room.players.find((p) => p.id === playerId)?.socketIds.values().next();
+    return first && !first.done ? first.value : null;
   }
 
   rebindHost(
@@ -192,9 +207,7 @@ export class RoomManager {
     const room = this.rooms.get(normalizeRoomCode(rawCode));
     if (!room) return { ok: false, reason: 'not_found' };
 
-    const expected = Buffer.from(room.hostToken, 'utf8');
-    const provided = Buffer.from(String(hostToken || ''), 'utf8');
-    if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+    if (!this.tokensEqual(room.hostToken, hostToken)) {
       return { ok: false, reason: 'unauthorized' };
     }
 
@@ -209,23 +222,41 @@ export class RoomManager {
     name: string,
     color: string,
     existingPlayerId?: string,
-  ): { ok: true; playerId: string; state: RoomState } | { ok: false; error: string } {
+    pairToken?: string,
+  ):
+    | {
+        ok: true;
+        playerId: string;
+        pairToken: string;
+        playerName: string;
+        playerColor: string;
+        state: RoomState;
+      }
+    | { ok: false; error: string } {
     const code = normalizeRoomCode(rawCode);
     const room = this.rooms.get(code);
     if (!room) {
       return { ok: false, error: 'Sala no encontrada. Verifica el PIN o pide un nuevo link al anfitrión.' };
     }
 
-    const cleanName = name.trim().slice(0, 18) || 'Jugador';
+    const trimmedName = name.trim().slice(0, 18);
     room.lastActivityAt = Date.now();
 
     if (existingPlayerId) {
       const existing = room.players.find((p) => p.id === existingPlayerId);
-      if (existing) {
-        existing.socketId = socketId;
+
+      // Explicit pairing with pairToken (supports simultaneous dual control: laptop + mobile)
+      if (pairToken !== undefined && pairToken !== '') {
+        if (!existing || !this.tokensEqual(existing.pairToken, pairToken)) {
+          return {
+            ok: false,
+            error: 'El enlace de vinculación ya expiró o no es válido.',
+          };
+        }
+        existing.socketIds.add(socketId);
         existing.connected = true;
-        existing.name = cleanName;
-        existing.color = color || existing.color;
+        if (trimmedName) existing.name = trimmedName;
+        if (color) existing.color = color;
         if (!room.players[room.activePlayerIndex]?.connected) {
           room.activePlayerIndex = room.players.indexOf(existing);
         }
@@ -237,14 +268,51 @@ export class RoomManager {
           room.turnStartedAt = Date.now();
           room.turnEndsAt = null;
         }
-        return { ok: true, playerId: existing.id, state: this.toPublicState(room) };
+        return {
+          ok: true,
+          playerId: existing.id,
+          pairToken: existing.pairToken,
+          playerName: existing.name,
+          playerColor: existing.color,
+          state: this.toPublicState(room),
+        };
+      }
+
+      // Legacy single-device reconnect (allowed only if player is disconnected or same socket)
+      if (existing && (existing.socketIds.size === 0 || existing.socketIds.has(socketId))) {
+        existing.socketIds.add(socketId);
+        existing.connected = true;
+        if (trimmedName) existing.name = trimmedName;
+        if (color) existing.color = color;
+        if (!room.players[room.activePlayerIndex]?.connected) {
+          room.activePlayerIndex = room.players.indexOf(existing);
+        }
+        if (room.phase === 'lobby') {
+          room.phase = 'playing';
+        }
+        if (room.config.continuousMode && room.phase === 'playing' && !room.turnActive) {
+          room.turnActive = true;
+          room.turnStartedAt = Date.now();
+          room.turnEndsAt = null;
+        }
+        return {
+          ok: true,
+          playerId: existing.id,
+          pairToken: existing.pairToken,
+          playerName: existing.name,
+          playerColor: existing.color,
+          state: this.toPublicState(room),
+        };
       }
     }
 
+    const cleanName = trimmedName || 'Jugador';
     const playerId = crypto.randomUUID().slice(0, 8);
+    const nextPairToken = crypto.randomBytes(12).toString('hex');
     const player: PlayerInternal = {
       id: playerId,
-      socketId,
+      socketIds: new Set([socketId]),
+      pairToken: nextPairToken,
       name: cleanName,
       color: color || '#F24E1E',
       connected: true,
@@ -273,7 +341,14 @@ export class RoomManager {
       room.turnEndsAt = null;
     }
 
-    return { ok: true, playerId, state: this.toPublicState(room) };
+    return {
+      ok: true,
+      playerId,
+      pairToken: nextPairToken,
+      playerName: player.name,
+      playerColor: player.color,
+      state: this.toPublicState(room),
+    };
   }
 
   disconnectSocket(socketId: string): { roomCode: string; state: RoomState; isHost: boolean } | null {
@@ -282,14 +357,17 @@ export class RoomManager {
         room.lastActivityAt = Date.now();
         return { roomCode: room.code, state: this.toPublicState(room), isHost: true };
       }
-      const idx = room.players.findIndex((p) => p.socketId === socketId);
+      const idx = room.players.findIndex((p) => p.socketIds.has(socketId));
       if (idx !== -1) {
-        room.players[idx].connected = false;
-        room.players[idx].socketId = null;
+        const player = room.players[idx];
+        player.socketIds.delete(socketId);
         room.lastActivityAt = Date.now();
-        if (idx === room.activePlayerIndex && room.phase === 'playing') {
-          this.stopTurnInternal(room);
-          this.selectNextConnectedPlayer(room);
+        if (player.socketIds.size === 0) {
+          player.connected = false;
+          if (idx === room.activePlayerIndex && room.phase === 'playing') {
+            this.stopTurnInternal(room);
+            this.selectNextConnectedPlayer(room);
+          }
         }
         return { roomCode: room.code, state: this.toPublicState(room), isHost: false };
       }
@@ -579,6 +657,7 @@ export class RoomManager {
       dirX: pending.swing.dirX,
       dirY: pending.swing.dirY,
       swingsLeftInTurn: room.swingsLeftInTurn,
+      source: pending.swing.source,
     };
 
     room.lastActivityAt = Date.now();
@@ -696,7 +775,10 @@ export class RoomManager {
       title: room.title,
       phase: room.phase,
       config: room.config,
-      players: room.players.map(({ socketId: _s, ...pub }) => pub),
+      players: room.players.map(({ socketIds, pairToken: _t, ...pub }) => ({
+        ...pub,
+        linkedDevices: socketIds.size,
+      })),
       activePlayerIndex: room.activePlayerIndex,
       activePlayerId,
       turnActive: room.turnActive,

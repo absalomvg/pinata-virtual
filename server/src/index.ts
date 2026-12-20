@@ -167,13 +167,21 @@ io.on('connection', (socket) => {
       payload.name,
       payload.color,
       payload.existingPlayerId,
+      payload.pairToken,
     );
     if (!result.ok) {
       ack?.({ ok: false, error: result.error });
       return;
     }
     socket.join(result.state.code);
-    ack?.({ ok: true, playerId: result.playerId, state: result.state });
+    ack?.({
+      ok: true,
+      playerId: result.playerId,
+      pairToken: result.pairToken,
+      playerName: result.playerName,
+      playerColor: result.playerColor,
+      state: result.state,
+    });
     io.to(result.state.code).emit('room:state', result.state);
   });
 
@@ -197,7 +205,7 @@ io.on('connection', (socket) => {
           ack?.({ ok: false, reason: 'Solo el anfitrión puede usar el golpe de prueba' });
           return;
         }
-      } else if (rooms.getPlayerSocketId(code, payload.playerId) !== socket.id) {
+      } else if (!rooms.isPlayerSocket(code, payload.playerId, socket.id)) {
         ack?.({ ok: false, reason: 'Jugador no autorizado' });
         return;
       }
@@ -247,7 +255,7 @@ io.on('connection', (socket) => {
   socket.on('player:leave', (payload: { roomCode: string; playerId: string }) => {
     const code = normalizeRoomCode(payload.roomCode);
     const allowed =
-      rooms.getPlayerSocketId(code, payload.playerId) === socket.id ||
+      rooms.isPlayerSocket(code, payload.playerId, socket.id) ||
       rooms.isHost(code, socket.id);
     if (!allowed) return;
 

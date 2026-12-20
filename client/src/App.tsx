@@ -7,7 +7,7 @@ import { HostView } from './host/HostView';
 type AppRoute =
   | { mode: 'home' }
   | { mode: 'host'; code: string }
-  | { mode: 'play'; code: string };
+  | { mode: 'play'; code: string; pair?: { playerId: string; pairToken: string } | null };
 
 function parseRoute(): AppRoute {
   const path = window.location.pathname;
@@ -23,7 +23,17 @@ function parseRoute(): AppRoute {
     const code = normalizeRoomCode(
       playMatch[1] || params.get('code') || params.get('pin') || '',
     );
-    return { mode: 'play', code };
+    const rawPair = (params.get('pair') || '').trim();
+    let pair: { playerId: string; pairToken: string } | null = null;
+    if (rawPair.includes('.')) {
+      const dotIdx = rawPair.indexOf('.');
+      const pairPlayerId = rawPair.slice(0, dotIdx).trim();
+      const pairToken = rawPair.slice(dotIdx + 1).trim();
+      if (pairPlayerId && pairToken) {
+        pair = { playerId: pairPlayerId, pairToken };
+      }
+    }
+    return { mode: 'play', code, pair };
   }
 
   return { mode: 'home' };
@@ -133,8 +143,9 @@ export const App: React.FC = () => {
         />
       ) : route.mode === 'play' ? (
         <MobileView
-          key={`play-${route.code}`}
+          key={`play-${route.code}-${route.pair?.playerId ?? ''}`}
           initialRoomCode={route.code}
+          initialPair={route.pair ?? null}
           onNavigateHome={() => navigate('/')}
         />
       ) : (

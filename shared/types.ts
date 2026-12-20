@@ -74,6 +74,8 @@ export interface PlayerInfo {
   bestPower: number;
   totalDamage: number;
   joinedAt: number;
+  /** Number of currently connected devices (e.g. laptop + paired mobile) */
+  linkedDevices?: number;
 }
 
 export interface RoundStats {
@@ -155,6 +157,7 @@ export interface HitResultPayload {
   dirX: number;
   dirY: number;
   swingsLeftInTurn: number;
+  source?: SwingPayload['source'];
 }
 
 export interface JoinPlayerPayload {
@@ -162,12 +165,16 @@ export interface JoinPlayerPayload {
   name: string;
   color: string;
   existingPlayerId?: string;
+  pairToken?: string;
 }
 
 export interface JoinPlayerAck {
   ok: boolean;
   error?: string;
   playerId?: string;
+  pairToken?: string;
+  playerName?: string;
+  playerColor?: string;
   state?: RoomState;
 }
 
