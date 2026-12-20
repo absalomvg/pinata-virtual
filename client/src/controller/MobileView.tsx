@@ -492,10 +492,10 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
   // ---------------- JOIN SCREEN ----------------
   if (!playerId || !roomState) {
     return (
-      <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-y-auto">
+      <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-x-hidden">
         <PapelPicadoBanner variant="compact" />
 
-        <div className="max-w-md w-full mx-auto space-y-4 px-4 pt-3 pb-7 flex-1 flex flex-col justify-center">
+        <div className="max-w-md w-full mx-auto space-y-4 px-4 pt-3 pb-10 flex-1 flex flex-col justify-center">
           {onNavigateHome && (
             <button
               type="button"
@@ -510,7 +510,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
           <div className="text-center space-y-1.5">
             <div className="kermes-stamp inline-flex items-center gap-1.5 px-3 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-[0.1em]">
               <Smartphone className="w-3 h-3" />
-              Controlador · El Palo
+              Controlador · Palo de piñata
             </div>
             <h1 className="font-display text-3xl font-black tracking-tight text-[#261A16]">
               ¡Dale a la Piñata!
@@ -585,7 +585,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
 
               <div className="space-y-1.5">
                 <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
-                  Ficha / Color de tu palo
+                  Ficha / Color de tu palo de piñata
                 </label>
                 <div className="flex items-center justify-between gap-2 pt-1">
                   {STICK_COLORS.map((c) => (
@@ -643,7 +643,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
                 disabled={joining}
                 className="loteria-btn w-full py-3.5 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#C82829] text-[#FBF7EE] disabled:opacity-50"
               >
-                {joining ? 'Conectando...' : '¡Tomar el Palo y Activar Giroscopio!'}
+                {joining ? 'Conectando...' : '¡Tomar el palo de piñata y activar giroscopio!'}
               </button>
             </div>
           </form>
@@ -673,7 +673,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
         : '#1E6FA8';
 
   return (
-    <div className="relative h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-hidden select-none">
+    <div className="relative min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex flex-col overflow-x-hidden select-none">
       {/* Impact flash overlay */}
       {flashColor && (
         <div
@@ -684,10 +684,10 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
 
       <PapelPicadoBanner variant="compact" />
 
-      <div className="flex-1 min-h-0 p-2.5 sm:p-3 flex flex-col">
-        <div className="loteria-card flex-1 min-h-0 flex flex-col max-w-md w-full mx-auto">
+      <div className="flex-1 p-2.5 sm:p-3 pb-6 flex flex-col">
+        <div className="loteria-card flex-1 flex flex-col max-w-md w-full mx-auto">
           <div
-            className="loteria-card-inner flex-1 min-h-0 p-3.5 sm:p-4 flex flex-col justify-between gap-2 overflow-y-auto"
+            className="loteria-card-inner flex-1 p-3.5 sm:p-4 flex flex-col justify-between gap-3"
             style={{ borderColor: frameBorderColor }}
           >
             {/* Top bar */}
@@ -904,7 +904,7 @@ export const MobileView: React.FC<MobileViewProps> = ({ initialRoomCode, onNavig
                     </span>
                     <h2 className="font-display text-3xl font-black text-[#261A16]">Prepárate</h2>
                     <p className="text-xs text-[#665249] leading-relaxed">
-                      Tu palo se activará automáticamente cuando inicien tu turno y comience la
+                      Tu palo de piñata se activará automáticamente cuando inicien tu turno y comience la
                       canción en la pantalla principal.
                     </p>
                   </div>

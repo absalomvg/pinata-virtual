@@ -297,7 +297,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <LoteriaStickArt className="w-20 h-[72px]" />
                 </div>
                 <div>
-                  <div className="loteria-banner text-xl py-1 px-2">El Palo</div>
+                  <div className="loteria-banner text-lg sm:text-xl py-1 px-2">El Palo de Piñata</div>
                   <p className="text-xs text-[#665249] text-center mt-2 leading-relaxed">
                     Escribe el PIN de 6 dígitos o pega el link compartido. Funciona en celular o
                     computadora.

@@ -820,7 +820,7 @@ export const HostView: React.FC<HostViewProps> = ({
                   <span>·</span>
                   <span className="inline-flex items-center gap-1 text-[#261A16]">
                     <Users className="w-3 h-3" />
-                    {connectedCount} {connectedCount === 1 ? 'palo' : 'palos'}
+                    {connectedCount} {connectedCount === 1 ? 'palo de piñata' : 'palos de piñata'}
                   </span>
                   {customRoomTitle && (
                     <>
