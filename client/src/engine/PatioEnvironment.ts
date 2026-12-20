@@ -382,313 +382,172 @@ function truncateToWidth(
   return `${out}…`;
 }
 
-function createSoftShadowTexture(): THREE.CanvasTexture {
-  const w = 256;
-  const h = 192;
+function drawRotulistaFlourish(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  y: number,
+  span: number,
+  flipY: boolean,
+  color: string,
+): void {
+  const dir = flipY ? -1 : 1;
+  ctx.save();
+  ctx.translate(centerX, y);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Central delicate 4-point diamond/star ornament
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(0, -14);
+  ctx.lineTo(6, -5);
+  ctx.lineTo(15, 0);
+  ctx.lineTo(6, 5);
+  ctx.lineTo(0, 14);
+  ctx.lineTo(-6, 5);
+  ctx.lineTo(-15, 0);
+  ctx.lineTo(-6, -5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Symmetrical S-curve scrolls tapering into inward spirals
+  ctx.globalAlpha = 0.78;
+  for (const side of [-1, 1]) {
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(side * 24, 0);
+    ctx.bezierCurveTo(
+      side * (span * 0.22),
+      dir * -4,
+      side * (span * 0.34),
+      dir * 20,
+      side * (span * 0.56),
+      dir * 16,
+    );
+    ctx.bezierCurveTo(
+      side * (span * 0.76),
+      dir * 12,
+      side * (span * 0.88),
+      dir * -8,
+      side * (span * 0.94),
+      dir * -26,
+    );
+    ctx.stroke();
+
+    // Inner curl/spiral near outer tip
+    ctx.lineWidth = 3.6;
+    const sx = side * (span * 0.87);
+    const sy = dir * -28;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 15, dir > 0 ? 0 : Math.PI, dir > 0 ? Math.PI * 1.45 : Math.PI * 2.45, side < 0);
+    ctx.stroke();
+
+    // Small companion dot & inner curl
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(side * (span * 0.28), dir * 10);
+    ctx.quadraticCurveTo(side * (span * 0.33), dir * -12, side * (span * 0.42), dir * -10);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(side * (span * 0.45), dir * -6, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function createWallMuralTexture(rawTitle: string): THREE.CanvasTexture {
+  const w = 1536;
+  const h = 560;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
 
-  ctx.save();
-  ctx.fillStyle = 'rgba(10, 4, 8, 0.72)';
-  ctx.filter = 'blur(12px)';
-  ctx.beginPath();
-  ctx.roundRect(22, 20, w - 44, h - 40, 14);
-  ctx.fill();
-  ctx.restore();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createTalaveraPlaqueTexture(rawTitle: string): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 688;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  const cobaltDark = '#183B78';
-  const cobalt = '#1D4A94';
-  const cobaltSoft = '#2E62B0';
-  const marigold = '#D99416';
-  const marigoldBright = '#E8AF38';
-  const ink = '#261A16';
-
-  // Ceramic glaze cream background
-  const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 60, w * 0.5, h * 0.5, w * 0.62);
-  bg.addColorStop(0, '#FBF3E2');
-  bg.addColorStop(0.62, '#F1E3C6');
-  bg.addColorStop(1, '#E3CFA8');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle ceramic speckle & handcrafted glaze variation
-  let seed = 1924;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < 480; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(130, 95, 58, 0.06)' : 'rgba(255, 252, 240, 0.14)';
-    const r = 1 + rand() * 2.4;
-    ctx.beginPath();
-    ctx.arc(rand() * w, rand() * h, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Slight glaze highlight along top-left & shadow along bottom-right
-  const sheen = ctx.createLinearGradient(0, 0, w, h);
-  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
-  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0)');
-  sheen.addColorStop(1, 'rgba(38, 26, 22, 0.10)');
-  ctx.fillStyle = sheen;
-  ctx.fillRect(0, 0, w, h);
-
-  // Outer deep cobalt frame
-  ctx.strokeStyle = cobaltDark;
-  ctx.lineWidth = 14;
-  ctx.strokeRect(7, 7, w - 14, h - 14);
-
-  // Thin secondary cobalt pinstripe right inside outer frame
-  ctx.strokeStyle = cobalt;
-  ctx.lineWidth = 3.5;
-  ctx.strokeRect(22, 22, w - 44, h - 44);
-
-  // Ornamental border center track
-  const m = 66;
-  const innerX = 128;
-  const innerY = 120;
-  const innerW = w - innerX * 2;
-  const innerH = h - innerY * 2;
-
-  // Inner cobalt double frame around cream cartouche
-  ctx.strokeStyle = cobaltDark;
-  ctx.lineWidth = 4;
-  ctx.strokeRect(innerX - 10, innerY - 10, innerW + 20, innerH + 20);
-  ctx.strokeStyle = cobaltSoft;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(innerX, innerY, innerW, innerH);
-
-  // Tiny marigold corner accent squares on the inner frame
-  for (const [tx, ty] of [
-    [innerX - 10, innerY - 10],
-    [innerX + innerW + 10, innerY - 10],
-    [innerX - 10, innerY + innerH + 10],
-    [innerX + innerW + 10, innerY + innerH + 10],
-  ]) {
-    ctx.fillStyle = marigold;
-    ctx.beginPath();
-    ctx.moveTo(tx, ty - 7);
-    ctx.lineTo(tx + 7, ty);
-    ctx.lineTo(tx, ty + 7);
-    ctx.lineTo(tx - 7, ty);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Helper: draw Talavera floral rosette at each corner
-  const drawRosette = (cx: number, cy: number) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-
-    // Alternating cobalt petals
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      ctx.save();
-      ctx.rotate(a);
-      ctx.fillStyle = i % 2 === 0 ? cobaltDark : cobaltSoft;
-      ctx.beginPath();
-      ctx.ellipse(22, 0, 14, 7.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Delicate dot beyond petal tip
-      ctx.fillStyle = i % 2 === 0 ? marigold : cobalt;
-      ctx.beginPath();
-      ctx.arc(41, 0, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Marigold center ring
-    ctx.fillStyle = marigold;
-    ctx.beginPath();
-    ctx.arc(0, 0, 12, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = cobaltDark;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#FBF3E2';
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  };
-
-  for (const [cx, cy] of [
-    [m, m],
-    [w - m, m],
-    [m, h - m],
-    [w - m, h - m],
-  ]) {
-    drawRosette(cx, cy);
-  }
-
-  // Helper: draw repeating Talavera scalloped vine motif along straight border runs
-  const drawBlossomMotif = (cx: number, cy: number, vertical: boolean) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    if (vertical) ctx.rotate(Math.PI / 2);
-
-    // Curved flanking cobalt leaves
-    for (const dir of [-1, 1]) {
-      ctx.fillStyle = cobalt;
-      ctx.beginPath();
-      ctx.ellipse(dir * 21, -7, 11, 5.2, dir * -0.45, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(dir * 21, 7, 11, 5.2, dir * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Little cream curl highlight
-      ctx.fillStyle = marigoldBright;
-      ctx.beginPath();
-      ctx.arc(dir * 34, 0, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Central petal diamond
-    ctx.fillStyle = cobaltDark;
-    ctx.beginPath();
-    ctx.ellipse(0, -14, 5.5, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(0, 14, 5.5, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = marigold;
-    ctx.beginPath();
-    ctx.arc(0, 0, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = cobaltDark;
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-
-    ctx.fillStyle = '#FBF3E2';
-    ctx.beginPath();
-    ctx.arc(0, 0, 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  };
-
-  // Helper: draw small cobalt/marigold sprig between blossoms
-  const drawSprig = (cx: number, cy: number) => {
-    ctx.fillStyle = marigold;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 10);
-    ctx.lineTo(cx + 7, cy);
-    ctx.lineTo(cx, cy + 10);
-    ctx.lineTo(cx - 7, cy);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = cobaltDark;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  };
-
-  // Horizontal border repeats (top & bottom)
-  const hCount = 5;
-  const hStart = 178;
-  const hEnd = w - 178;
-  const hStep = (hEnd - hStart) / (hCount - 1);
-  for (let i = 0; i < hCount; i++) {
-    const x = hStart + i * hStep;
-    drawBlossomMotif(x, m, false);
-    drawBlossomMotif(x, h - m, false);
-    if (i < hCount - 1) {
-      drawSprig(x + hStep * 0.5, m);
-      drawSprig(x + hStep * 0.5, h - m);
-    }
-  }
-
-  // Vertical border repeats (left & right)
-  const vCount = 3;
-  const vStart = 186;
-  const vEnd = h - 186;
-  const vStep = (vEnd - vStart) / (vCount - 1);
-  for (let i = 0; i < vCount; i++) {
-    const y = vStart + i * vStep;
-    drawBlossomMotif(m, y, true);
-    drawBlossomMotif(w - m, y, true);
-    if (i < vCount - 1) {
-      drawSprig(m, y + vStep * 0.5);
-      drawSprig(w - m, y + vStep * 0.5);
-    }
-  }
-
-  // Delicate scalloped arch line hugging the inside of the outer border
-  ctx.strokeStyle = cobaltSoft;
-  ctx.lineWidth = 2.2;
-  ctx.setLineDash([6, 8]);
-  ctx.strokeRect(32, 32, w - 64, h - 64);
-  ctx.setLineDash([]);
-
-  // Render centered event title in classic editorial serif ink
+  const cream = '#F2E0BE';
   const cleanTitle = (rawTitle || '').trim() || 'Piñata Virtual';
-  const maxTextW = innerW - 76;
-  const maxTextH = innerH - 76;
+  const maxTextW = 1320;
+  const maxTextH = 310;
 
-  let chosenSize = 56;
+  let chosenSize = 80;
   let chosenLines: string[] = [cleanTitle];
 
-  for (let size = 104; size >= 56; size -= 6) {
-    ctx.font = `700 ${size}px "Fraunces", Georgia, serif`;
+  // Prefer a single wide elegant line; wrap to 2 balanced lines for longer event names
+  for (let size = 144; size >= 80; size -= 6) {
+    ctx.font = `600 ${size}px "Fraunces", Georgia, serif`;
+    if (ctx.measureText(cleanTitle).width <= maxTextW) {
+      chosenSize = size;
+      chosenLines = [cleanTitle];
+      break;
+    }
     const wrapped = wrapPlaqueText(ctx, cleanTitle, maxTextW);
-    const lineHeight = size * 1.14;
-    const totalHeight = wrapped.length * lineHeight;
-    const allFit =
-      wrapped.length <= 3 &&
-      totalHeight <= maxTextH &&
-      wrapped.every((line) => ctx.measureText(line).width <= maxTextW);
-
-    if (allFit) {
+    const lineHeight = size * 1.12;
+    if (
+      wrapped.length <= 2 &&
+      wrapped.length * lineHeight <= maxTextH &&
+      wrapped.every((line) => ctx.measureText(line).width <= maxTextW)
+    ) {
       chosenSize = size;
       chosenLines = wrapped;
       break;
     }
   }
 
-  ctx.font = `700 ${chosenSize}px "Fraunces", Georgia, serif`;
+  ctx.font = `600 ${chosenSize}px "Fraunces", Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const lineHeight = chosenSize * 1.14;
-  if (chosenLines.length > 3) {
+
+  const lineHeight = chosenSize * 1.12;
+  if (chosenLines.length > 2) {
     chosenLines = [
       chosenLines[0],
-      chosenLines[1],
-      truncateToWidth(ctx, chosenLines.slice(2).join(' '), maxTextW),
+      truncateToWidth(ctx, chosenLines.slice(1).join(' '), maxTextW),
     ];
   } else {
     chosenLines = chosenLines.map((line) => truncateToWidth(ctx, line, maxTextW));
   }
 
-  const startY = h / 2 - ((chosenLines.length - 1) * lineHeight) / 2 + 2;
+  const blockHeight = chosenLines.length * lineHeight;
+  const textCenterY = h * 0.5;
+  const startY = textCenterY - ((chosenLines.length - 1) * lineHeight) / 2;
 
-  ctx.save();
-  ctx.shadowColor = 'rgba(38, 26, 22, 0.12)';
-  ctx.shadowBlur = 4;
-  ctx.shadowOffsetY = 2;
-  ctx.fillStyle = ink;
+  // Measure widest rendered line so scroll flourishes frame the lettering cleanly
+  const widestLine = Math.max(
+    360,
+    ...chosenLines.map((line) => ctx.measureText(line).width),
+  );
+  const flourishSpan = Math.min(540, Math.max(240, widestLine * 0.44));
+
+  ctx.fillStyle = cream;
   for (let i = 0; i < chosenLines.length; i++) {
     ctx.fillText(chosenLines[i], w / 2, startY + i * lineHeight);
+  }
+
+  // Symmetrical Mexican rotulista flourishes above & below the painted lettering
+  const topFlourishY = Math.max(54, textCenterY - blockHeight * 0.5 - 46);
+  const bottomFlourishY = Math.min(h - 54, textCenterY + blockHeight * 0.5 + 46);
+  drawRotulistaFlourish(ctx, w / 2, topFlourishY, flourishSpan, false, cream);
+  drawRotulistaFlourish(ctx, w / 2, bottomFlourishY, flourishSpan, true, cream);
+
+  // Subtle weathered plaster distress so the adobe wall peeks organically through the paint
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  let seed = 4091;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 2400; i++) {
+    ctx.globalAlpha = 0.06 + rand() * 0.16;
+    const rw = 2 + rand() * 11;
+    const rh = 1.5 + rand() * 5;
+    ctx.beginPath();
+    ctx.ellipse(rand() * w, rand() * h, rw * 0.5, rh * 0.5, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 
@@ -706,8 +565,8 @@ export class PatioEnvironment {
   private foliage: AnimatedFoliage[] = [];
   private fireflies: THREE.Points | null = null;
   private fireflyBaseY: Float32Array | null = null;
-  private plaqueFrontMat: THREE.MeshStandardMaterial | null = null;
-  private plaqueTexture: THREE.CanvasTexture | null = null;
+  private muralMat: THREE.MeshStandardMaterial | null = null;
+  private muralTexture: THREE.CanvasTexture | null = null;
   private currentEventTitle = '';
   private disposed = false;
 
@@ -716,7 +575,6 @@ export class PatioEnvironment {
     this.buildSkyDome();
     this.buildCobblestoneFloor();
     this.buildPatioArchitecture();
-    this.buildTalaveraPlaque();
     this.buildPottedFoliage();
     this.buildEdisonStringLights();
     this.buildPapelPicado();
@@ -827,6 +685,8 @@ export class PatioEnvironment {
     const pulleyWheel = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.032, 10, 20), ironMat);
     pulleyWheel.position.set(0, 4.58, 0);
     this.group.add(pulleyWheel);
+
+    this.buildWallMuralSign(stucco.normalMap);
   }
 
   private buildPottedFoliage(): void {
@@ -1083,64 +943,24 @@ export class PatioEnvironment {
     }
   }
 
-  private buildTalaveraPlaque(): void {
-    const plaqueGroup = new THREE.Group();
-    // Cleanly positioned on the right-center adobe wall between piñata ribbons and pilaster
-    plaqueGroup.position.set(1.68, -0.82, -7.12);
-    this.group.add(plaqueGroup);
-
-    // Soft contact wall shadow behind the ceramic slab
-    const shadowTex = createSoftShadowTexture();
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    });
-    const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.56, 1.78), shadowMat);
-    shadowPlane.position.set(0.03, -0.04, -0.055);
-    plaqueGroup.add(shadowPlane);
-
-    // Glazed ceramic tile slab (dark cobalt sides + Talavera painted front)
-    const sideMat = new THREE.MeshStandardMaterial({
-      color: '#16315E',
-      roughness: 0.34,
-      metalness: 0.06,
-    });
-    this.plaqueFrontMat = new THREE.MeshStandardMaterial({
+  private buildWallMuralSign(wallNormalMap: THREE.Texture): void {
+    this.muralMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      emissive: '#3b2c1a',
-      emissiveIntensity: 0.14,
-      roughness: 0.28,
-      metalness: 0.04,
+      transparent: true,
+      opacity: 0.64,
+      roughness: 0.94,
+      metalness: 0.0,
+      depthWrite: false,
+      normalMap: wallNormalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      emissive: '#4d3a24',
+      emissiveIntensity: 0.16,
     });
 
-    const tile = new THREE.Mesh(new THREE.BoxGeometry(2.36, 1.58, 0.065), [
-      sideMat,
-      sideMat,
-      sideMat,
-      sideMat,
-      this.plaqueFrontMat,
-      sideMat,
-    ]);
-    tile.receiveShadow = true;
-    plaqueGroup.add(tile);
-
-    // Four warm brass corner mounting rivets
-    const rivetGeom = new THREE.CylinderGeometry(0.034, 0.034, 0.028, 12);
-    const rivetMat = new THREE.MeshStandardMaterial({
-      color: '#C99A3B',
-      metalness: 0.72,
-      roughness: 0.28,
-    });
-    for (const rx of [-1.04, 1.04]) {
-      for (const ry of [-0.65, 0.65]) {
-        const rivet = new THREE.Mesh(rivetGeom, rivetMat);
-        rivet.rotation.x = Math.PI / 2;
-        rivet.position.set(rx, ry, 0.038);
-        plaqueGroup.add(rivet);
-      }
-    }
+    // Painted flush on the evening adobe wall centered between the pilasters
+    const muralPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 2.2), this.muralMat);
+    muralPlane.position.set(0, -0.82, -7.175);
+    this.group.add(muralPlane);
 
     this.setEventTitle('Piñata Virtual', true);
 
@@ -1155,26 +975,26 @@ export class PatioEnvironment {
   }
 
   setEventTitle(title?: string | null, force = false): void {
-    if (!this.plaqueFrontMat) return;
+    if (!this.muralMat) return;
     const normalized = (title ?? '').trim() || 'Piñata Virtual';
     if (!force && normalized === this.currentEventTitle) return;
 
-    const nextTex = createTalaveraPlaqueTexture(normalized);
-    const prevTex = this.plaqueTexture;
+    const nextTex = createWallMuralTexture(normalized);
+    const prevTex = this.muralTexture;
     this.currentEventTitle = normalized;
-    this.plaqueTexture = nextTex;
+    this.muralTexture = nextTex;
 
-    this.plaqueFrontMat.map = nextTex;
-    this.plaqueFrontMat.emissiveMap = nextTex;
-    this.plaqueFrontMat.needsUpdate = true;
+    this.muralMat.map = nextTex;
+    this.muralMat.emissiveMap = nextTex;
+    this.muralMat.needsUpdate = true;
 
     prevTex?.dispose();
   }
 
   dispose(): void {
     this.disposed = true;
-    this.plaqueTexture?.dispose();
-    this.plaqueTexture = null;
+    this.muralTexture?.dispose();
+    this.muralTexture = null;
     this.group.traverse((obj) => {
       const m = obj as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
