@@ -3,11 +3,14 @@ import type { CustomPinataData, PinataPresetId } from '../../../shared/types';
 import {
   buildAnoViejoPinata,
   buildBlueyPinata,
+  buildClaudeCodePinata,
   buildDiablitoPinata,
   buildDragonPinata,
+  buildGeminiPinata,
   buildGrinchPinata,
   buildLuchadorPinata,
   buildSpidermanPinata,
+  buildTeddyBearPinata,
   buildYear2027Pinata,
 } from './CharacterPinatas';
 import { createCrepeMaps, getCrepeMaterial } from './CrepeTexture';
@@ -1317,6 +1320,12 @@ export function createPinataModel(
       return buildYear2027Pinata();
     case 'ano_viejo':
       return buildAnoViejoPinata();
+    case 'gemini':
+      return buildGeminiPinata();
+    case 'claude_code':
+      return buildClaudeCodePinata();
+    case 'teddy_bear':
+      return buildTeddyBearPinata();
     case 'custom':
       if (customData?.imageDataUrl) {
         return buildCustomPinata(customData);

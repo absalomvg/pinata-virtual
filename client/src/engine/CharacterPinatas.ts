@@ -1499,3 +1499,622 @@ export function buildAnoViejoPinata(): BuiltPinata {
     ropeAttachY,
   );
 }
+
+/* ============================================================================
+   9. GEMINI — Iconic 4-Point Metallic Crepe Sparkle Star
+============================================================================ */
+function makeSparkleShape(radius: number, pinch = 0.17): THREE.Shape {
+  const s = new THREE.Shape();
+  const c = radius * pinch;
+  s.moveTo(0, radius);
+  s.bezierCurveTo(c, c, c, c, radius, 0);
+  s.bezierCurveTo(c, -c, c, -c, 0, -radius);
+  s.bezierCurveTo(-c, -c, -c, -c, -radius, 0);
+  s.bezierCurveTo(-c, c, -c, c, 0, radius);
+  s.closePath();
+  return s;
+}
+
+export function buildGeminiPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#4285F4', '#9B72CB', '#24C1E0', '#D96570'];
+  const detachableParts: DetachablePart[] = [];
+  const fringePools: PeelableFringePool[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  const starRadius = 1.26;
+  const depth = 0.46;
+  const starShape = makeSparkleShape(starRadius, 0.17);
+  const starGeom = new THREE.ExtrudeGeometry(starShape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.055,
+    bevelSize: 0.04,
+    bevelSegments: 3,
+    curveSegments: 32,
+  });
+  starGeom.translate(0, 0, -depth / 2);
+
+  // Normalize front/back UVs into [0,1]x[0,1] so the Gemini gradient spans edge to edge
+  const posAttr = starGeom.attributes.position as THREE.BufferAttribute;
+  const uvAttr = starGeom.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < uvAttr.count; i++) {
+    const px = posAttr.getX(i);
+    const py = posAttr.getY(i);
+    uvAttr.setXY(
+      i,
+      THREE.MathUtils.clamp((px + 1.32) / 2.64, 0, 1),
+      THREE.MathUtils.clamp((py + 1.32) / 2.64, 0, 1),
+    );
+  }
+  uvAttr.needsUpdate = true;
+
+  const geminiMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      // Rich diagonal Gemini gradient sweeping Blue -> Indigo/Violet -> Coral-Rose
+      const grad = ctx.createLinearGradient(0, size, size, 0);
+      grad.addColorStop(0.0, '#1A73E8');
+      grad.addColorStop(0.32, '#4285F4');
+      grad.addColorStop(0.58, '#8E5AF7');
+      grad.addColorStop(0.80, '#B569A8');
+      grad.addColorStop(1.0, '#D96570');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+
+      // Luminous cyan shimmer along top-right tip
+      const cyanGlow = ctx.createRadialGradient(
+        size * 0.78,
+        size * 0.22,
+        10,
+        size * 0.72,
+        size * 0.28,
+        size * 0.52,
+      );
+      cyanGlow.addColorStop(0, 'rgba(36, 193, 224, 0.78)');
+      cyanGlow.addColorStop(0.45, 'rgba(66, 133, 244, 0.25)');
+      cyanGlow.addColorStop(1, 'rgba(36, 193, 224, 0)');
+      ctx.fillStyle = cyanGlow;
+      ctx.fillRect(0, 0, size, size);
+
+      // Soft warm highlight at sparkle center
+      const coreGlow = ctx.createRadialGradient(
+        size * 0.5,
+        size * 0.5,
+        6,
+        size * 0.5,
+        size * 0.5,
+        size * 0.34,
+      );
+      coreGlow.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
+      coreGlow.addColorStop(0.4, 'rgba(220, 232, 255, 0.2)');
+      coreGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = coreGlow;
+      ctx.fillRect(0, 0, size, size);
+
+      // Subtle horizontal crepe paper band lines for handmade texture
+      for (let y = 0; y < size; y += 18) {
+        ctx.fillStyle = y % 36 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(18,12,42,0.08)';
+        ctx.fillRect(0, y, size, 5);
+      }
+    },
+    '#4285F4',
+    2401,
+    { rows: 16, metallic: true },
+  );
+
+  const mainStar = new THREE.Mesh(starGeom, geminiMat);
+  mainStar.castShadow = true;
+  mainStar.receiveShadow = true;
+  bodyGroup.add(mainStar);
+  detachableParts.push({ mesh: mainStar, detachAtStage: 4, color: '#4285F4', detached: false });
+
+  const mainFringes = createPerimeterFringes(starShape, '#4285F4', depth + 0.04, 72);
+  bodyGroup.add(mainFringes.mesh);
+  fringePools.push(mainFringes.pool);
+
+  // Detachable companion mini sparkles
+  const miniConfigs: Array<{
+    pos: [number, number, number];
+    colors: string[];
+    stage: 1 | 2;
+    seed: number;
+    stumpPos: [number, number, number];
+  }> = [
+    {
+      pos: [0.76, 0.72, 0.06],
+      colors: ['#24C1E0', '#4285F4'],
+      stage: 1,
+      seed: 2402,
+      stumpPos: [0.76, 0.72, 0.06],
+    },
+    {
+      pos: [-0.74, -0.64, 0.06],
+      colors: ['#D96570', '#9B72CB'],
+      stage: 2,
+      seed: 2403,
+      stumpPos: [-0.74, -0.64, 0.06],
+    },
+  ];
+
+  const miniShape = makeSparkleShape(0.32, 0.16);
+  const miniDepth = 0.22;
+  for (const cfg of miniConfigs) {
+    const mGeom = new THREE.ExtrudeGeometry(miniShape, {
+      depth: miniDepth,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.02,
+      bevelSegments: 2,
+      curveSegments: 20,
+    });
+    mGeom.translate(0, 0, -miniDepth / 2);
+    scaleGeometryUVs(mGeom, 0.8, 0.8);
+    const mMat = getCrepeMaterial(cfg.colors, { rows: 10, metallic: true, seed: cfg.seed });
+    const mMesh = new THREE.Mesh(mGeom, mMat);
+    mMesh.position.set(...cfg.pos);
+    mMesh.castShadow = true;
+    bodyGroup.add(mMesh);
+
+    const stump = createCardboardStump(0.14, true, palette);
+    stump.position.set(...cfg.stumpPos);
+    bodyGroup.add(stump);
+
+    detachableParts.push({
+      mesh: mMesh,
+      detachAtStage: cfg.stage,
+      stumpMesh: stump,
+      color: cfg.colors[0],
+      detached: false,
+    });
+  }
+
+  // Hanging metallic crepe streamers
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.24, 0),
+    palette,
+    9,
+    [0.72, 1.16],
+    0.26,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const sideLeft = createStreamerCluster(
+    new THREE.Vector3(-0.74, -0.92, 0),
+    ['#24C1E0', '#9B72CB'],
+    2,
+    [0.48, 0.72],
+    0.12,
+  );
+  bodyGroup.add(sideLeft.group);
+  streamers.push(...sideLeft.ribbons);
+
+  const sideRight = createStreamerCluster(
+    new THREE.Vector3(0.76, 0.42, 0),
+    ['#4285F4', '#D96570'],
+    2,
+    [0.42, 0.62],
+    0.12,
+  );
+  bodyGroup.add(sideRight.group);
+  streamers.push(...sideRight.ribbons);
+
+  const ropeAttachY = 1.62;
+  root.add(createVHarness(-0.22, 0.22, 1.06, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.82, 0.30, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    fringePools,
+    palette,
+    1.42,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   10. CLAUDE CODE — Terracotta Pixel-Art Mascot Piñata (Clawd)
+============================================================================ */
+export function buildClaudeCodePinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#D97757', '#C66343', '#F4DFC8', '#1D1917'];
+  const detachableParts: DetachablePart[] = [];
+  const fringePools: PeelableFringePool[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  const bodyW = 1.74;
+  const bodyH = 0.96;
+  const bodyD = 0.62;
+  const bodyY = 0.14;
+
+  const terracottaMat = createPaintedCrepeMaterial(
+    (ctx, size) => {
+      // Warm layered terracotta-coral crepe stripes
+      const bands = ['#D97757', '#E18768', '#D97757', '#C66343'];
+      const bandH = size / 16;
+      for (let i = 0; i < 16; i++) {
+        ctx.fillStyle = bands[i % bands.length];
+        ctx.fillRect(0, i * bandH, size, bandH + 1);
+      }
+      // Subtle pixel edge stitching highlight
+      ctx.fillStyle = 'rgba(244, 223, 200, 0.14)';
+      ctx.fillRect(0, 0, size, 14);
+      ctx.fillStyle = 'rgba(29, 25, 23, 0.12)';
+      ctx.fillRect(0, size - 14, size, 14);
+    },
+    '#D97757',
+    2501,
+    { rows: 16 },
+  );
+  const armMat = getCrepeMaterial(['#D97757', '#C66343'], { rows: 10, seed: 2502 });
+  const legMat = getCrepeMaterial(['#C66343', '#D97757'], { rows: 10, seed: 2503 });
+  const sparkMat = getCrepeMaterial(['#F4DFC8', '#E5A91A'], {
+    rows: 8,
+    metallic: true,
+    seed: 2504,
+  });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: '#1D1917', roughness: 0.32 });
+  const glintMat = new THREE.MeshStandardMaterial({ color: '#FBF7EE', roughness: 0.25 });
+
+  // Main chunky pixel-block torso/head
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyD), terracottaMat);
+  torso.position.set(0, bodyY, 0);
+  torso.castShadow = true;
+  torso.receiveShadow = true;
+  bodyGroup.add(torso);
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#D97757', detached: false });
+
+  // Perimeter crepe fringes matching the rounded-rect silhouette
+  const bodyShape = makeRoundedRectShape(bodyW, bodyH, 0.06);
+  const bodyFringes = createPerimeterFringes(bodyShape, '#D97757', bodyD + 0.03, 68);
+  bodyFringes.mesh.position.set(0, bodyY, 0);
+  bodyGroup.add(bodyFringes.mesh);
+  fringePools.push(bodyFringes.pool);
+
+  // Iconic dark 3D pixel eye blocks with tiny cream corner catchlights
+  for (const sx of [-0.42, 0.42]) {
+    const eyeGrp = new THREE.Group();
+    eyeGrp.position.set(sx, 0.24, bodyD / 2 + 0.035);
+    const block = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.26, 0.08), eyeMat);
+    eyeGrp.add(block);
+    const glint = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.02), glintMat);
+    glint.position.set(0.04, 0.075, 0.045);
+    eyeGrp.add(glint);
+    bodyGroup.add(eyeGrp);
+  }
+
+  // Stubby pixel side arms (left detaches stage 1, right detaches stage 2)
+  const armSpecs: Array<{ x: number; stage: 1 | 2 }> = [
+    { x: -1.01, stage: 1 },
+    { x: 1.01, stage: 2 },
+  ];
+  for (const spec of armSpecs) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.46), armMat);
+    arm.position.set(spec.x, 0.10, 0);
+    arm.castShadow = true;
+    bodyGroup.add(arm);
+
+    const stump = createCardboardStump(0.14, true, palette);
+    stump.position.set(Math.sign(spec.x) * (bodyW / 2 + 0.01), 0.10, 0);
+    stump.rotation.y = spec.x < 0 ? -Math.PI / 2 : Math.PI / 2;
+    bodyGroup.add(stump);
+
+    detachableParts.push({
+      mesh: arm,
+      detachAtStage: spec.stage,
+      stumpMesh: stump,
+      color: '#D97757',
+      detached: false,
+    });
+  }
+
+  // Four chunky pixel legs underneath (outer legs detach stages 2 & 3)
+  const legXs = [-0.62, -0.22, 0.22, 0.62];
+  legXs.forEach((lx, idx) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, 0.44), legMat);
+    leg.position.set(lx, -0.53, 0);
+    leg.castShadow = true;
+    bodyGroup.add(leg);
+
+    if (idx === 0 || idx === 3) {
+      const stump = createCardboardStump(0.12, true, palette);
+      stump.position.set(lx, bodyY - bodyH / 2 - 0.01, 0);
+      stump.rotation.x = Math.PI / 2;
+      bodyGroup.add(stump);
+      detachableParts.push({
+        mesh: leg,
+        detachAtStage: idx === 0 ? 2 : 3,
+        stumpMesh: stump,
+        color: '#C66343',
+        detached: false,
+      });
+    }
+  });
+
+  // Festive Claude 8-ray golden-cream spark emblem pinned at upper-right corner (detaches stage 1)
+  const sparkGrp = new THREE.Group();
+  sparkGrp.position.set(0.86, 0.72, 0.14);
+  for (let i = 0; i < 4; i++) {
+    const ray = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 0.10), sparkMat);
+    ray.rotation.z = (i * Math.PI) / 4;
+    ray.castShadow = true;
+    sparkGrp.add(ray);
+  }
+  bodyGroup.add(sparkGrp);
+  detachableParts.push({
+    mesh: sparkGrp,
+    detachAtStage: 1,
+    color: '#F4DFC8',
+    detached: false,
+  });
+
+  // Hanging streamers beneath the legs
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -0.74, 0),
+    palette,
+    9,
+    [0.72, 1.12],
+    0.72,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.24;
+  root.add(createVHarness(-0.52, 0.52, 0.62, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.85, 0.36, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    fringePools,
+    palette,
+    1.42,
+    ropeAttachY,
+  );
+}
+
+/* ============================================================================
+   11. OSO DE PELUCHE — Classic Honey-Caramel Teddy Bear Piñata
+============================================================================ */
+export function buildTeddyBearPinata(): BuiltPinata {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const palette = ['#B56B35', '#ECCCA2', '#C82829', '#4A2B18'];
+  const furMat = getCrepeMaterial(['#B56B35', '#A55E2B'], { rows: 14, seed: 2601 });
+  const creamMat = getCrepeMaterial(['#ECCCA2', '#E5BE8A'], { rows: 12, seed: 2602 });
+  const bowMat = getCrepeMaterial(['#C82829', '#E11D48'], { rows: 10, seed: 2603 });
+  const darkBrownMat = new THREE.MeshStandardMaterial({ color: '#4A2B18', roughness: 0.65 });
+  const noseMat = new THREE.MeshStandardMaterial({ color: '#2E1911', roughness: 0.25 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: '#1A1110', roughness: 0.2 });
+  const glintMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.2 });
+  const blushMat = new THREE.MeshStandardMaterial({ color: '#E87E8C', roughness: 0.75 });
+
+  const detachableParts: DetachablePart[] = [];
+  const fringePools: PeelableFringePool[] = [];
+  const streamers: StreamerRibbon[] = [];
+
+  // Plump round torso + cream belly patch
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.72, 22, 18), furMat);
+  torso.position.set(0, -0.44, 0);
+  torso.scale.set(1.06, 1.12, 0.84);
+  torso.castShadow = true;
+  torso.receiveShadow = true;
+  bodyGroup.add(torso);
+  detachableParts.push({ mesh: torso, detachAtStage: 4, color: '#B56B35', detached: false });
+
+  const bellyPatch = new THREE.Mesh(new THREE.SphereGeometry(0.46, 18, 14), creamMat);
+  bellyPatch.position.set(0, -0.44, 0.48);
+  bellyPatch.scale.set(0.95, 1.05, 0.32);
+  bodyGroup.add(bellyPatch);
+
+  // Big adorable head
+  const headGrp = new THREE.Group();
+  headGrp.position.set(0, 0.62, 0.02);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.60, 22, 18), furMat);
+  head.scale.set(1.04, 0.98, 0.94);
+  head.castShadow = true;
+  headGrp.add(head);
+
+  // Cream rounded snout + glossy chocolate nose + smile + rosy cheeks + button eyes
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), creamMat);
+  snout.position.set(0, -0.12, 0.46);
+  snout.scale.set(1.18, 0.88, 0.82);
+  headGrp.add(snout);
+
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), noseMat);
+  nose.position.set(0, -0.05, 0.66);
+  nose.scale.set(1.25, 0.88, 0.8);
+  headGrp.add(nose);
+
+  const lipLine = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.085, 0.025), noseMat);
+  lipLine.position.set(0, -0.13, 0.645);
+  headGrp.add(lipLine);
+
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.016, 8, 16, Math.PI), noseMat);
+  smile.position.set(0, -0.16, 0.625);
+  smile.rotation.z = Math.PI;
+  headGrp.add(smile);
+
+  for (const sx of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.CircleGeometry(0.095, 14), blushMat);
+    cheek.position.set(sx * 0.32, -0.16, 0.46);
+    cheek.rotation.y = sx * 0.45;
+    headGrp.add(cheek);
+
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 12), eyeMat);
+    eye.position.set(sx * 0.22, 0.10, 0.50);
+    headGrp.add(eye);
+
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), glintMat);
+    glint.position.set(sx * 0.22 + 0.024, 0.125, 0.562);
+    headGrp.add(glint);
+  }
+  bodyGroup.add(headGrp);
+
+  // Two round bear ears (left detaches stage 2 with cardboard stump)
+  for (const sx of [-1, 1]) {
+    const earGrp = new THREE.Group();
+    earGrp.position.set(sx * 0.48, 1.08, 0.02);
+    const outerEar = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 14), furMat);
+    outerEar.scale.set(1.0, 1.0, 0.45);
+    outerEar.castShadow = true;
+    earGrp.add(outerEar);
+    const innerEar = new THREE.Mesh(new THREE.CircleGeometry(0.125, 14), creamMat);
+    innerEar.position.z = 0.105;
+    earGrp.add(innerEar);
+    bodyGroup.add(earGrp);
+
+    if (sx < 0) {
+      const stump = createCardboardStump(0.13, true, palette);
+      stump.position.set(-0.42, 0.98, 0.04);
+      stump.rotation.z = 0.65;
+      bodyGroup.add(stump);
+      detachableParts.push({
+        mesh: earGrp,
+        detachAtStage: 2,
+        stumpMesh: stump,
+        color: '#B56B35',
+        detached: false,
+      });
+    }
+  }
+
+  // Festive crimson bow tie under chin (detaches stage 1)
+  const bowGrp = new THREE.Group();
+  bowGrp.position.set(0, 0.08, 0.52);
+  for (const sx of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.26, 4), bowMat);
+    wing.position.set(sx * 0.16, 0, 0);
+    wing.rotation.z = sx * (Math.PI / 2);
+    wing.scale.set(1, 1, 0.48);
+    wing.castShadow = true;
+    bowGrp.add(wing);
+  }
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), bowMat);
+  knot.scale.set(1, 0.92, 0.72);
+  bowGrp.add(knot);
+  bodyGroup.add(bowGrp);
+  detachableParts.push({ mesh: bowGrp, detachAtStage: 1, color: '#C82829', detached: false });
+
+  // Chubby arms (right detaches stage 2 with cardboard stump)
+  for (const sx of [-1, 1]) {
+    const armGrp = new THREE.Group();
+    armGrp.position.set(sx * 0.76, -0.22, 0.08);
+    armGrp.rotation.z = sx * 0.52;
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.34, 8, 14), furMat);
+    arm.castShadow = true;
+    armGrp.add(arm);
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), creamMat);
+    paw.position.set(0, -0.25, 0.07);
+    paw.scale.set(0.95, 0.85, 0.55);
+    armGrp.add(paw);
+    bodyGroup.add(armGrp);
+
+    if (sx > 0) {
+      const stump = createCardboardStump(0.15, true, palette);
+      stump.position.set(0.68, -0.14, 0.08);
+      stump.rotation.y = Math.PI / 2;
+      bodyGroup.add(stump);
+      detachableParts.push({
+        mesh: armGrp,
+        detachAtStage: 2,
+        stumpMesh: stump,
+        color: '#B56B35',
+        detached: false,
+      });
+    }
+  }
+
+  // Seated chubby legs with cream paw pads & brown toe beans (left detaches stage 3)
+  for (const sx of [-1, 1]) {
+    const legGrp = new THREE.Group();
+    legGrp.position.set(sx * 0.44, -1.04, 0.24);
+    legGrp.rotation.x = Math.PI / 2.2;
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.30, 8, 14), furMat);
+    leg.castShadow = true;
+    legGrp.add(leg);
+
+    const padGrp = new THREE.Group();
+    padGrp.position.set(0, 0.32, 0.02);
+    padGrp.rotation.x = -Math.PI / 2;
+    const bigPad = new THREE.Mesh(new THREE.CircleGeometry(0.11, 14), creamMat);
+    bigPad.scale.set(1.0, 0.82, 1);
+    padGrp.add(bigPad);
+    for (const [tx, ty] of [
+      [-0.085, 0.095],
+      [0, 0.12],
+      [0.085, 0.095],
+    ]) {
+      const bean = new THREE.Mesh(new THREE.CircleGeometry(0.036, 10), darkBrownMat);
+      bean.position.set(tx, ty, 0.006);
+      padGrp.add(bean);
+    }
+    legGrp.add(padGrp);
+    bodyGroup.add(legGrp);
+
+    if (sx < 0) {
+      const stump = createCardboardStump(0.16, true, palette);
+      stump.position.set(-0.42, -0.96, 0.20);
+      bodyGroup.add(stump);
+      detachableParts.push({
+        mesh: legGrp,
+        detachAtStage: 3,
+        stumpMesh: stump,
+        color: '#B56B35',
+        detached: false,
+      });
+    }
+  }
+
+  // Subtle perimeter crepe fringes around torso silhouette
+  const torsoOutline = new THREE.Shape();
+  torsoOutline.absellipse(0, -0.44, 0.76, 0.80, 0, Math.PI * 2, false, 0);
+  const bearFringes = createPerimeterFringes(torsoOutline, '#B56B35', 0.96, 54);
+  bodyGroup.add(bearFringes.mesh);
+  fringePools.push(bearFringes.pool);
+
+  // Warm hanging crepe streamers
+  const bottom = createStreamerCluster(
+    new THREE.Vector3(0, -1.20, 0),
+    palette,
+    8,
+    [0.68, 1.08],
+    0.44,
+  );
+  bodyGroup.add(bottom.group);
+  streamers.push(...bottom.ribbons);
+
+  const ropeAttachY = 1.70;
+  root.add(createVHarness(-0.34, 0.34, 1.18, ropeAttachY));
+  const damageGroup = createDamageOverlay(0.84, 0.62, palette);
+  bodyGroup.add(damageGroup);
+
+  return finalizePinata(
+    root,
+    bodyGroup,
+    damageGroup,
+    streamers,
+    detachableParts,
+    fringePools,
+    palette,
+    1.44,
+    ropeAttachY,
+  );
+}

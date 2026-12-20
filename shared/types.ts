@@ -12,6 +12,9 @@ export type PinataPresetId =
   | 'diablito'
   | 'year2027'
   | 'ano_viejo'
+  | 'gemini'
+  | 'claude_code'
+  | 'teddy_bear'
   | 'custom';
 
 export type CustomPinataShape = 'drum' | 'silhouette' | 'star_badge' | 'heart';
