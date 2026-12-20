@@ -15,6 +15,7 @@ import {
   type JoinPlayerAck,
   type JoinPlayerPayload,
   type PinataConfig,
+  type PinataPoseSync,
   type RejoinHostPayload,
   type RoomClosedPayload,
   type SwingPayload,
@@ -231,6 +232,12 @@ io.on('connection', (socket) => {
     // Broadcast hit result to entire room (Host & active phone & spectators)
     io.to(resolved.state.code).emit('pinata:hit_result', resolved.result);
     io.to(resolved.state.code).emit('room:state', resolved.state);
+  });
+
+  socket.on('host:pose_sync', (payload: { roomCode: string; pose: PinataPoseSync }) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!code || !payload?.pose || !rooms.isHost(code, socket.id)) return;
+    socket.to(code).volatile.emit('pinata:pose_sync', payload.pose);
   });
 
   socket.on('turn:start', (payload: { roomCode: string; durationSec?: number; fromMobile?: boolean }) => {

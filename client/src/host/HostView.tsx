@@ -27,6 +27,7 @@ import {
   type CreateRoomAck,
   type HitResultPayload,
   type PinataConfig,
+  type PinataPoseSync,
   type PinataPresetId,
   type RoomState,
   type ServerSwingEvent,
@@ -149,6 +150,33 @@ export const HostView: React.FC<HostViewProps> = ({
       onStrikeZoneChange: (inZone, dodging) => {
         setInStrikeZone(inZone);
         setIsDodging(dodging);
+      },
+      onPoseSample: (pose) => {
+        const current = roomStateRef.current;
+        if (!current || current.phase === 'broken') return;
+        if (!current.players.some((p) => p.connected)) return;
+        const payload: PinataPoseSync = {
+          x: Number(pose.x.toFixed(3)),
+          y: Number(pose.y.toFixed(3)),
+          z: Number(pose.z.toFixed(3)),
+          anchorX: Number(pose.anchorX.toFixed(3)),
+          anchorY: Number(pose.anchorY.toFixed(3)),
+          rotX: Number(pose.rotX.toFixed(3)),
+          rotY: Number(pose.rotY.toFixed(3)),
+          rotZ: Number(pose.rotZ.toFixed(3)),
+          scaleX: Number(pose.scaleX.toFixed(3)),
+          scaleY: Number(pose.scaleY.toFixed(3)),
+          scaleZ: Number(pose.scaleZ.toFixed(3)),
+          inStrikeZone: pose.inStrikeZone,
+          activeZoneIndex: pose.activeZoneIndex,
+          isDodging: pose.isDodging,
+          motionEnergy: Number(pose.motionEnergy.toFixed(3)),
+          strikeZones: pose.strikeZones,
+        };
+        getSocket().volatile.emit('host:pose_sync', {
+          roomCode: current.code,
+          pose: payload,
+        });
       },
     });
     sceneRef.current = scene;

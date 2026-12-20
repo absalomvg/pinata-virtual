@@ -214,6 +214,25 @@ export interface RoomClosedPayload {
   reason: string;
 }
 
+export interface PinataPoseSync {
+  x: number;
+  y: number;
+  z: number;
+  anchorX: number;
+  anchorY: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  inStrikeZone: boolean;
+  activeZoneIndex: number;
+  isDodging: boolean;
+  motionEnergy: number;
+  strikeZones: Array<{ x: number; y: number; radius: number }>;
+}
+
 export function normalizeRoomCode(raw: string): string {
   return raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }

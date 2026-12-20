@@ -1,14 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   ArrowLeft,
   Bell,
-  Check,
-  Copy,
   Hand,
   LogOut,
   Music2,
-  QrCode,
   RefreshCw,
   ShieldAlert,
   Smartphone,
@@ -19,7 +15,6 @@ import {
   Volume2,
   VolumeX,
   WifiOff,
-  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -36,6 +31,7 @@ import {
 } from '../../../shared/types';
 import { getSocket } from '../lib/socket';
 import { LoteriaStickArt, PapelPicadoBanner } from '../components/FestiveDecor';
+import { DesktopGuestStage } from './DesktopGuestStage';
 import { MobileFeedbackEngine } from './hapticAudio';
 import {
   MobileSensorController,
@@ -74,9 +70,8 @@ export const MobileView: React.FC<MobileViewProps> = ({
     initialPair,
   );
   const [pairToken, setPairToken] = useState<string | null>(initialPair?.pairToken ?? null);
-  const [pairModalOpen, setPairModalOpen] = useState(false);
-  const [pairQrDataUrl, setPairQrDataUrl] = useState('');
-  const [pairLinkCopied, setPairLinkCopied] = useState(false);
+  // True when this device joined through a personal QR (it acts as the phone controller)
+  const [pairedAsMobile, setPairedAsMobile] = useState(false);
   const [name, setName] = useState(() => localStorage.getItem('pinata_player_name') || '');
   const [color, setColor] = useState(
     () => localStorage.getItem('pinata_player_color') || STICK_COLORS[Math.floor(Math.random() * STICK_COLORS.length)],
@@ -120,6 +115,10 @@ export const MobileView: React.FC<MobileViewProps> = ({
   hasGyroSignalRef.current = hasGyroSignal;
 
   const showGyroControls = hasGyroSignal || isTouchDevice;
+  // Desktop guests see the live 3D patio; phones keep the fixed lightweight controller
+  const desktopStageMode = !isTouchDevice && !pairedAsMobile;
+  const desktopStageModeRef = useRef(desktopStageMode);
+  desktopStageModeRef.current = desktopStageMode;
 
   const myLinkedDevices = useMemo(() => {
     if (!roomState || !playerId) return 1;
@@ -133,21 +132,6 @@ export const MobileView: React.FC<MobileViewProps> = ({
       `${playerId}.${pairToken}`,
     )}`;
   }, [roomState?.code, playerId, pairToken]);
-
-  useEffect(() => {
-    if (!pairModalOpen || !pairUrl) return;
-    let cancelled = false;
-    void QRCode.toDataURL(pairUrl, {
-      width: 320,
-      margin: 2,
-      color: { dark: '#261A16', light: '#ffffff' },
-    }).then((url) => {
-      if (!cancelled) setPairQrDataUrl(url);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [pairModalOpen, pairUrl]);
 
   if (!feedbackRef.current) {
     feedbackRef.current = new MobileFeedbackEngine();
@@ -261,9 +245,39 @@ export const MobileView: React.FC<MobileViewProps> = ({
     };
   }, [roomCode, playerId, roomState]);
 
+  // Keyboard / on-screen strike shared by the Spacebar and the desktop strike button
+  const triggerKeyboardStrikeRef = useRef<() => void>(() => {});
+  triggerKeyboardStrikeRef.current = () => {
+    const now = performance.now();
+    if (now - lastSpaceSwingRef.current < 280) return;
+    lastSpaceSwingRef.current = now;
+    feedbackRef.current?.unlock();
+    const power = Number((0.62 + Math.random() * 0.36).toFixed(2));
+    const dirX = Math.random() > 0.5 ? 0.82 : -0.82;
+    setSpacePulse(true);
+    setMotionLevel(Math.min(1, power));
+    if (spacePulseTimerRef.current !== null) {
+      window.clearTimeout(spacePulseTimerRef.current);
+    }
+    spacePulseTimerRef.current = window.setTimeout(() => {
+      setSpacePulse(false);
+      setMotionLevel(0);
+      spacePulseTimerRef.current = null;
+    }, 160);
+    sendSwingRef.current({
+      power,
+      dirX,
+      dirY: -0.15,
+      peakOmega: Math.round(power * 620),
+      peakAccel: Number((power * 27).toFixed(1)),
+      source: 'keyboard',
+      timestamp: now,
+    });
+  };
+
   // Desktop / Meet-Zoom Spacebar swing handler when it is this player's turn
   useEffect(() => {
-    if (!isMyTurn || pairModalOpen) return;
+    if (!isMyTurn) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return;
       const tag = document.activeElement?.tagName;
@@ -273,31 +287,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
       }
       e.preventDefault();
       if (e.repeat) return;
-      const now = performance.now();
-      if (now - lastSpaceSwingRef.current < 280) return;
-      lastSpaceSwingRef.current = now;
-      feedbackRef.current?.unlock();
-      const power = Number((0.62 + Math.random() * 0.36).toFixed(2));
-      const dirX = Math.random() > 0.5 ? 0.82 : -0.82;
-      setSpacePulse(true);
-      setMotionLevel(Math.min(1, power));
-      if (spacePulseTimerRef.current !== null) {
-        window.clearTimeout(spacePulseTimerRef.current);
-      }
-      spacePulseTimerRef.current = window.setTimeout(() => {
-        setSpacePulse(false);
-        setMotionLevel(0);
-        spacePulseTimerRef.current = null;
-      }, 160);
-      sendSwingRef.current({
-        power,
-        dirX,
-        dirY: -0.15,
-        peakOmega: Math.round(power * 620),
-        peakAccel: Number((power * 27).toFixed(1)),
-        source: 'keyboard',
-        timestamp: now,
-      });
+      triggerKeyboardStrikeRef.current();
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return;
@@ -311,7 +301,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [isMyTurn, pairModalOpen]);
+  }, [isMyTurn]);
 
   // Socket listeners + automatic resync when phone unlocks / reconnects
   useEffect(() => {
@@ -334,7 +324,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
             // Room no longer exists (e.g., host restarted) -> return cleanly to Join screen
             sessionRef.current = null;
             setPairToken(null);
-            setPairModalOpen(false);
+            setPairedAsMobile(false);
             void wakeLockRef.current?.disable();
             sensorRef.current?.stop();
             setSensorStatus('idle');
@@ -390,7 +380,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
       if (sess && !next.players.some((p) => p.id === sess.playerId)) {
         sessionRef.current = null;
         setPairToken(null);
-        setPairModalOpen(false);
+        setPairedAsMobile(false);
         void wakeLockRef.current?.disable();
         sensorRef.current?.stop();
         setSensorStatus('idle');
@@ -405,9 +395,10 @@ export const MobileView: React.FC<MobileViewProps> = ({
       if (!playerId || result.playerId !== playerId) return;
       setLastOutcome(result);
 
-      // Avoid double audio echo when both laptop and mobile are linked to the same turn
-      let shouldPlayAudio = true;
-      if (myLinkedDevicesRef.current > 1) {
+      // Avoid double audio echo when both laptop and mobile are linked to the same turn.
+      // In desktop stage mode the 3D stage plays the piñata impact sound itself.
+      let shouldPlayAudio = !desktopStageModeRef.current;
+      if (shouldPlayAudio && myLinkedDevicesRef.current > 1) {
         if (result.source === 'keyboard' && isTouchDevice) {
           shouldPlayAudio = false;
         } else if (
@@ -442,7 +433,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
     const onRoomClosed = (payload: RoomClosedPayload) => {
       sessionRef.current = null;
       setPairToken(null);
-      setPairModalOpen(false);
+      setPairedAsMobile(false);
       void wakeLockRef.current?.disable();
       sensorRef.current?.stop();
       setSensorStatus('idle');
@@ -556,6 +547,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
         setName(resolvedName);
         setColor(resolvedColor);
         setPairToken(resolvedToken);
+        setPairedAsMobile(true);
         setActivePair(null);
         setPlayerId(ack.playerId);
         setRoomState(ack.state);
@@ -566,24 +558,16 @@ export const MobileView: React.FC<MobileViewProps> = ({
     );
   };
 
-  const handleCopyPairLink = async () => {
-    if (!pairUrl) return;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(pairUrl);
-      } else {
-        const input = document.createElement('input');
-        input.value = pairUrl;
-        document.body.appendChild(input);
-        input.select();
-        document.execCommand('copy');
-        document.body.removeChild(input);
-      }
-      setPairLinkCopied(true);
-      window.setTimeout(() => setPairLinkCopied(false), 2000);
-    } catch {
-      setPairLinkCopied(false);
-    }
+  const handleCycleSound = () => {
+    const next: FeedbackSound =
+      feedbackSound === 'boxing_bell'
+        ? 'party_horn'
+        : feedbackSound === 'party_horn'
+          ? 'cowbell'
+          : 'boxing_bell';
+    setFeedbackSound(next);
+    feedbackRef.current?.unlock();
+    feedbackRef.current?.playHitFeedback('hit', next, 0.85);
   };
 
   const handleJoin = async (e: React.FormEvent) => {
@@ -659,8 +643,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
     }
     sessionRef.current = null;
     setPairToken(null);
-    setPairModalOpen(false);
-    setPairQrDataUrl('');
+    setPairedAsMobile(false);
     void wakeLockRef.current?.disable();
     sensorRef.current?.stop();
     setSensorStatus('idle');
@@ -946,6 +929,36 @@ export const MobileView: React.FC<MobileViewProps> = ({
   const isBroken = roomState.phase === 'broken';
   const isWinner = isBroken && roomState.stats.breakerPlayerId === playerId;
   const connectedPlayers = roomState.players.filter((p) => p.connected);
+
+  // Desktop guests (not joined as a paired phone) watch the live 3D patio
+  if (desktopStageMode) {
+    return (
+      <DesktopGuestStage
+        roomState={roomState}
+        playerId={playerId}
+        playerName={name || 'Jugador'}
+        playerColor={color}
+        pairUrl={pairUrl}
+        myLinkedDevices={myLinkedDevices}
+        isMyTurn={isMyTurn}
+        isSelectedNext={isSelectedNext}
+        queuePosition={queuePosition}
+        activePlayerName={activePlayerName}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((v) => !v)}
+        feedbackSound={feedbackSound}
+        onCycleSound={handleCycleSound}
+        spacePulse={spacePulse}
+        lastOutcome={lastOutcome}
+        flashColor={flashColor}
+        socketConnected={socketConnected}
+        onTriggerKeyboardStrike={() => triggerKeyboardStrikeRef.current()}
+        onPassTurn={handlePassTurn}
+        onLeaveRoom={handleLeaveRoom}
+      />
+    );
+  }
+
   const frameBorderColor = isBroken
     ? '#E5A91A'
     : isMyTurn
@@ -1021,17 +1034,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const next: FeedbackSound =
-                      feedbackSound === 'boxing_bell'
-                        ? 'party_horn'
-                        : feedbackSound === 'party_horn'
-                          ? 'cowbell'
-                          : 'boxing_bell';
-                    setFeedbackSound(next);
-                    feedbackRef.current?.unlock();
-                    feedbackRef.current?.playHitFeedback('hit', next, 0.85);
-                  }}
+                  onClick={handleCycleSound}
                   className="px-2 py-1.5 rounded-[4px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] text-[10px] font-extrabold flex items-center gap-1"
                 >
                   <Bell className="w-3 h-3 text-[#C82829]" />
@@ -1283,23 +1286,6 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 </button>
               )}
 
-              {pairToken && !isTouchDevice && (
-                <button
-                  type="button"
-                  onClick={() => setPairModalOpen(true)}
-                  className={`loteria-btn w-full py-2 rounded-[4px] text-[11px] font-extrabold uppercase tracking-wide flex items-center justify-center gap-1.5 ${
-                    myLinkedDevices > 1
-                      ? 'bg-[#2A7B4F] text-[#FBF7EE]'
-                      : 'bg-[#E3EFF5] text-[#1E6FA8]'
-                  }`}
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  {myLinkedDevices > 1
-                    ? '✓ Celular vinculado (ver QR)'
-                    : 'Vincular mi celular (QR)'}
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={handleLeaveRoom}
@@ -1312,84 +1298,6 @@ export const MobileView: React.FC<MobileViewProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Personal QR Pairing Modal (Desktop -> Mobile) */}
-      {pairModalOpen && pairUrl && (
-        <div
-          className="fixed inset-0 z-50 bg-[#261A16]/75 backdrop-blur-[2px] flex items-center justify-center p-4"
-          onClick={() => setPairModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-xs loteria-card"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="loteria-card-inner border-[#1E6FA8] p-4 text-center space-y-3">
-              <div className="flex items-start justify-between gap-2 text-left">
-                <div>
-                  <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
-                    Usa tu celular en este turno
-                  </h3>
-                  <p className="text-[11px] text-[#665249] mt-0.5 leading-snug">
-                    Escanea con tu celular para agitarlo sin perder tu lugar en la fila.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPairModalOpen(false)}
-                  aria-label="Cerrar QR de vinculación"
-                  className="p-1.5 rounded-[4px] bg-[#EFE4CC] hover:bg-[#E5A91A] border border-[#261A16] text-[#261A16] shrink-0 transition"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] border text-[10px] font-extrabold uppercase tracking-wide ${
-                  myLinkedDevices > 1
-                    ? 'bg-[#2A7B4F]/15 border-[#2A7B4F] text-[#1F5F3D]'
-                    : 'bg-[#F6ECD6] border-[#261A16]/25 text-[#665249]'
-                }`}
-              >
-                {myLinkedDevices > 1
-                  ? '✓ Celular conectado · ambos controles activos'
-                  : 'Esperando escaneo desde tu celular'}
-              </div>
-
-              {pairQrDataUrl && (
-                <div className="bg-white rounded-[6px] border-2 border-[#261A16] p-2.5">
-                  <img
-                    src={pairQrDataUrl}
-                    alt="QR personal para vincular tu celular"
-                    className="w-full h-auto"
-                  />
-                </div>
-              )}
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPairLink()}
-                  className={`loteria-btn flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-[4px] text-[11px] font-extrabold uppercase ${
-                    pairLinkCopied
-                      ? 'bg-[#2A7B4F] text-[#FBF7EE]'
-                      : 'bg-[#1E6FA8] text-[#FBF7EE]'
-                  }`}
-                >
-                  {pairLinkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {pairLinkCopied ? '¡Copiado!' : 'Copiar link'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPairModalOpen(false)}
-                  className="loteria-btn py-2 px-3 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-[11px] font-extrabold uppercase"
-                >
-                  Cerrar
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

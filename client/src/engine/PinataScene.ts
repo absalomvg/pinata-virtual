@@ -8,13 +8,19 @@ import type {
   CustomPinataData,
   EvasionDifficulty,
   HitOutcome,
+  PinataPoseSync,
   PinataPresetId,
   StrikeZoneMode,
 } from '../../../shared/types';
 import { CelebrationFX } from './CelebrationFX';
 import { PatioEnvironment } from './PatioEnvironment';
 import { createPinataModel, type BuiltPinata } from './PinataFactory';
-import { PhysicsRig, type StrikeZoneCircle, type SwingCheckResult } from './PhysicsRig';
+import {
+  PhysicsRig,
+  type PinataPose,
+  type StrikeZoneCircle,
+  type SwingCheckResult,
+} from './PhysicsRig';
 
 interface TargetRingVisual {
   group: THREE.Group;
@@ -33,6 +39,8 @@ const TARGET_RING_DEPTH_SCALE = (7.65 - TARGET_RING_Z) / 7.65;
 
 export interface SceneCallbacks {
   onStrikeZoneChange?: (inZone: boolean, isDodging: boolean) => void;
+  onPoseSample?: (pose: PinataPose) => void;
+  remoteControlled?: boolean;
 }
 
 export class PinataScene {
@@ -69,12 +77,17 @@ export class PinataScene {
   private lastDodging = false;
   private lastDamageStage: 0 | 1 | 2 | 3 | 4 = 0;
   private callbacks: SceneCallbacks;
+  private remoteControlled: boolean;
+  private remotePoseTarget: PinataPoseSync | null = null;
+  private remotePoseCurrent: PinataPoseSync | null = null;
+  private lastPoseSampleAt = 0;
 
   private resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks = {}) {
     this.container = container;
     this.callbacks = callbacks;
+    this.remoteControlled = Boolean(callbacks.remoteControlled);
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#150c22', 0.032);
@@ -258,6 +271,16 @@ export class PinataScene {
     this.physics.shuffleStrikeZones();
   }
 
+  applyRemotePose(pose: PinataPoseSync): void {
+    this.remotePoseTarget = pose;
+    if (!this.remotePoseCurrent) {
+      this.remotePoseCurrent = {
+        ...pose,
+        strikeZones: pose.strikeZones.map((z) => ({ ...z })),
+      };
+    }
+  }
+
   setEventTitle(title?: string | null): void {
     this.patio.setEventTitle(title);
   }
@@ -345,7 +368,38 @@ export class PinataScene {
     const dt = this.clock.getDelta();
     const elapsed = this.clock.elapsedTime;
 
-    const pose = this.physics.step(dt);
+    let pose: PinataPose;
+    if (this.remoteControlled && this.remotePoseTarget && this.remotePoseCurrent) {
+      const alpha = 1 - Math.exp(-18 * Math.min(0.05, Math.max(0.001, dt)));
+      const cur = this.remotePoseCurrent;
+      const tgt = this.remotePoseTarget;
+      cur.x += (tgt.x - cur.x) * alpha;
+      cur.y += (tgt.y - cur.y) * alpha;
+      cur.z += (tgt.z - cur.z) * alpha;
+      cur.anchorX += (tgt.anchorX - cur.anchorX) * alpha;
+      cur.anchorY += (tgt.anchorY - cur.anchorY) * alpha;
+      cur.rotX += (tgt.rotX - cur.rotX) * alpha;
+      cur.rotY += (tgt.rotY - cur.rotY) * alpha;
+      cur.rotZ += (tgt.rotZ - cur.rotZ) * alpha;
+      cur.scaleX += (tgt.scaleX - cur.scaleX) * alpha;
+      cur.scaleY += (tgt.scaleY - cur.scaleY) * alpha;
+      cur.scaleZ += (tgt.scaleZ - cur.scaleZ) * alpha;
+      cur.motionEnergy += (tgt.motionEnergy - cur.motionEnergy) * alpha;
+      cur.inStrikeZone = tgt.inStrikeZone;
+      cur.activeZoneIndex = tgt.activeZoneIndex;
+      cur.isDodging = tgt.isDodging;
+      cur.strikeZones = tgt.strikeZones;
+      pose = cur;
+    } else {
+      pose = this.physics.step(dt);
+      if (!this.remoteControlled && this.callbacks.onPoseSample) {
+        const now = performance.now();
+        if (now - this.lastPoseSampleAt >= 55) {
+          this.lastPoseSampleAt = now;
+          this.callbacks.onPoseSample(pose);
+        }
+      }
+    }
 
     if (this.pinata && this.pinata.root.visible) {
       this.pinata.root.position.set(pose.x, pose.y, pose.z);
