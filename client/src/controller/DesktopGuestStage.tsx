@@ -29,9 +29,11 @@ import {
   type RoomState,
 } from '../../../shared/types';
 import { HelpGuideModal } from '../components/HelpGuideModal';
+import { LanguageToggleButton } from '../components/LanguageToggleButton';
 import { RoundIntroBanner } from '../components/RoundIntroBanner';
 import { HostAudio } from '../engine/HostAudio';
 import { PinataScene } from '../engine/PinataScene';
+import { useI18n, type TranslationKey } from '../i18n';
 import { getSocket } from '../lib/socket';
 import { PINATA_PRESETS, findPresetIndex } from '../host/pinataPresets';
 import { YouTubeSongPlayer, type YouTubeSongPlayerHandle } from '../host/YouTubeSongPlayer';
@@ -67,21 +69,21 @@ interface FloatingCallout {
   color: string;
 }
 
-const DAMAGE_STAGE_BADGE: Record<number, { label: string; className: string }> = {
-  0: { label: 'Intacta', className: 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]' },
-  1: { label: 'Maltratada', className: 'bg-[#E5A91A] text-[#261A16] border-[#261A16]' },
-  2: { label: '¡Perdiendo piezas!', className: 'bg-[#F08A1A] text-[#261A16] border-[#261A16]' },
+const DAMAGE_STAGE_BADGE: Record<number, { labelKey: TranslationKey; className: string }> = {
+  0: { labelKey: 'stage.0', className: 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]' },
+  1: { labelKey: 'stage.1', className: 'bg-[#E5A91A] text-[#261A16] border-[#261A16]' },
+  2: { labelKey: 'stage.2', className: 'bg-[#F08A1A] text-[#261A16] border-[#261A16]' },
   3: {
-    label: '¡A punto de romperse!',
+    labelKey: 'stage.3',
     className: 'bg-[#C82829] text-[#FBF7EE] border-[#261A16] animate-pulse',
   },
-  4: { label: '¡Buenas! Rota', className: 'bg-[#D91E63] text-[#FBF7EE] border-[#261A16]' },
+  4: { labelKey: 'stage.4', className: 'bg-[#D91E63] text-[#FBF7EE] border-[#261A16]' },
 };
 
-const SOUND_LABELS: Record<FeedbackSound, string> = {
-  boxing_bell: 'Campana',
-  party_horn: 'Corneta',
-  cowbell: 'Cencerro',
+const SOUND_LABEL_KEYS: Record<FeedbackSound, TranslationKey> = {
+  boxing_bell: 'sound.bell',
+  party_horn: 'sound.horn',
+  cowbell: 'sound.cowbell',
 };
 
 export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
@@ -107,6 +109,9 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
   onPassTurn,
   onLeaveRoom,
 }) => {
+  const { t, getPresetText } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<PinataScene | null>(null);
   const audioRef = useRef<HostAudio | null>(null);
@@ -144,6 +149,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
     [roomState.players],
   );
   const currentPreset = PINATA_PRESETS[findPresetIndex(roomState.config.presetId)];
+  const currentPresetText = getPresetText(currentPreset);
   const isDefaultLocalTurnSong =
     (roomState.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
   const songActive =
@@ -287,26 +293,27 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
   }, [qrOpen, pairUrl]);
 
   const pushCallout = useCallback((result: HitResultPayload) => {
+    const tr = tRef.current;
     const id = `${result.swingId}-${Date.now()}`;
-    let text = '¡DALE!';
+    let text = tr('callout.hit2');
     let color = '#E5A91A';
     if (result.outcome === 'miss') {
-      text = '¡ESQUIVÓ!';
+      text = tr('callout.miss');
       color = '#E3EFF5';
     } else if (result.outcome === 'critical') {
-      text = '¡GOLPAZO!';
+      text = tr('callout.critical');
       color = '#F08A1A';
     } else if (result.outcome === 'break') {
-      text = '¡BUENAS!';
+      text = tr('callout.break');
       color = '#C82829';
     } else {
-      const words = ['¡TOMA!', '¡DALE!', '¡PUM!', '¡BUENAS!'];
+      const words = [tr('callout.hit1'), tr('callout.hit2'), tr('callout.hit3'), tr('callout.hit4')];
       text = words[Math.floor(Math.random() * words.length)];
     }
     const subtext =
       result.outcome === 'miss'
-        ? `${result.playerName} abanicó el aire`
-        : `${result.playerName} · ${Math.round(result.power * 100)}% fuerza`;
+        ? tr('callout.missSub', { name: result.playerName })
+        : tr('callout.hitSub', { name: result.playerName, power: Math.round(result.power * 100) });
 
     setCallouts((prev) => [...prev.slice(-3), { id, text, subtext, color }]);
     window.setTimeout(() => {
@@ -400,18 +407,18 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
   };
 
   const turnHeadline = roomState.roundIntroEndsAt !== null
-    ? '¡Listos! Vamos a comenzar!'
+    ? t('guest.headlineIntro')
     : roomState.turnSongOutro
-      ? '¡Tiempo! Terminando canción...'
+      ? t('guest.headlineOutro')
       : isMyTurn
-        ? '¡Es tu turno!'
+        ? t('guest.headlineMyTurn')
         : isSelectedNext
-          ? '¡Eres el siguiente!'
+          ? t('guest.headlineNext')
           : roomState.turnActive && activePlayerName
-            ? `Ahora golpea ${activePlayerName}`
+            ? t('guest.headlineNow', { name: activePlayerName })
             : activePlayerName
-              ? `Sigue ${activePlayerName}`
-              : 'Esperando participantes';
+              ? t('guest.headlineUpNext', { name: activePlayerName })
+              : t('guest.headlineWaiting');
 
   return (
     <div
@@ -437,7 +444,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             <div className="min-w-0 leading-tight">
               <div className="text-xs font-extrabold truncate max-w-[180px]">{playerName}</div>
               <div className="text-[10px] font-semibold text-[#665249] truncate max-w-[200px]">
-                {currentPreset.name} · PIN {formatRoomCode(roomState.code)}
+                {currentPresetText.name} · PIN {formatRoomCode(roomState.code)}
               </div>
             </div>
             {!socketConnected && (
@@ -451,7 +458,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
                 <span
                   className={`px-2 py-0.5 rounded-[4px] border-[1.5px] text-[10px] font-extrabold uppercase tracking-wide ${stageBadge.className}`}
                 >
-                  {stageBadge.label}
+                  {t(stageBadge.labelKey)}
                 </span>
               )}
               {roomState.turnActive && (
@@ -466,10 +473,10 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
                     }`}
                   />
                   {isDodging
-                    ? '¡Esquivando arriba!'
+                    ? t('zone.dodging')
                     : inStrikeZone
-                      ? 'En zona de golpe'
-                      : 'Moviéndose...'}
+                      ? t('zone.inZone')
+                      : t('zone.moving')}
                 </span>
               )}
             </div>
@@ -484,8 +491,8 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             className={`loteria-btn p-2 rounded-[6px] ${
               highQuality ? 'bg-[#E5A91A] text-[#261A16]' : 'bg-[#FBF7EE] text-[#665249]'
             }`}
-            title={highQuality ? 'Calidad HD (clic para modo ligero)' : 'Modo ligero (clic para HD)'}
-            aria-label={highQuality ? 'Desactivar calidad HD' : 'Activar calidad HD'}
+            title={highQuality ? t('guest.qualityHd') : t('guest.qualityLite')}
+            aria-label={highQuality ? t('host.qualityDisableAria') : t('host.qualityEnableAria')}
           >
             {highQuality ? <Lightbulb className="w-4 h-4" /> : <LightbulbOff className="w-4 h-4" />}
           </button>
@@ -500,8 +507,8 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
                   ? 'bg-[#1E6FA8] text-[#FBF7EE]'
                   : 'bg-[#FBF7EE] text-[#261A16]'
             }`}
-            title={isLinked ? 'Celular vinculado · ver QR' : 'Vincular mi celular'}
-            aria-label={qrOpen ? 'Ocultar QR personal' : 'Mostrar QR personal'}
+            title={isLinked ? t('guest.qrLinkedTitle') : t('guest.qrLinkTitle')}
+            aria-label={qrOpen ? t('guest.qrHideAria') : t('guest.qrShowAria')}
           >
             <QrCode className="w-4 h-4" />
             {isLinked && (
@@ -517,12 +524,8 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             className={`loteria-btn p-2 rounded-[6px] ${
               musicEnabled ? 'bg-[#FBF7EE] text-[#261A16]' : 'bg-[#FBF7EE] text-[#665249]/55'
             }`}
-            title={
-              musicEnabled
-                ? 'Silenciar canción del turno (si ya la escuchas en otra pantalla o llamada)'
-                : 'Escuchar canción del turno aquí'
-            }
-            aria-label={musicEnabled ? 'Silenciar canción del turno' : 'Activar canción del turno'}
+            title={musicEnabled ? t('guest.musicMuteTitle') : t('guest.musicUnmuteTitle')}
+            aria-label={musicEnabled ? t('guest.musicMuteAria') : t('guest.musicUnmuteAria')}
           >
             <Music2 className="w-4 h-4" />
           </button>
@@ -533,8 +536,8 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             className={`loteria-btn p-2 rounded-[6px] bg-[#FBF7EE] ${
               soundEnabled ? 'text-[#261A16]' : 'text-[#C82829]'
             }`}
-            title={soundEnabled ? 'Silenciar todo' : 'Activar sonido'}
-            aria-label={soundEnabled ? 'Silenciar todo' : 'Activar sonido'}
+            title={soundEnabled ? t('guest.muteAll') : t('guest.unmuteAll')}
+            aria-label={soundEnabled ? t('guest.muteAll') : t('guest.unmuteAll')}
           >
             {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
@@ -543,18 +546,20 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             type="button"
             onClick={onCycleSound}
             className="loteria-btn inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[6px] bg-[#FBF7EE] text-[#261A16] text-xs font-extrabold"
-            title="Cambiar sonido de golpe"
+            title={t('guest.cycleSound')}
           >
             <Bell className="w-3.5 h-3.5 text-[#C82829]" />
-            {SOUND_LABELS[feedbackSound]}
+            {t(SOUND_LABEL_KEYS[feedbackSound])}
           </button>
+
+          <LanguageToggleButton variant="toolbar" />
 
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
             className="loteria-btn p-2 rounded-[6px] bg-[#FBF7EE] text-[#1E6FA8]"
-            title="Cómo se juega y vinculación con celular"
-            aria-label="Cómo se juega y vinculación con celular"
+            title={t('guest.helpTitle')}
+            aria-label={t('guest.helpTitle')}
           >
             <HelpCircle className="w-4 h-4" />
           </button>
@@ -563,10 +568,10 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             type="button"
             onClick={onLeaveRoom}
             className="loteria-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#FBF7EE] text-[#C82829] text-xs font-extrabold"
-            title="Salir del juego"
+            title={t('guest.leaveTitle')}
           >
             <LogOut className="w-4 h-4" />
-            Salir
+            {t('common.exit')}
           </button>
         </div>
       </header>
@@ -579,16 +584,16 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
               <div className="min-w-0">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#1E6FA8] flex items-center gap-1">
                   <Smartphone className="w-3 h-3 shrink-0" />
-                  Usa tu celular
+                  {t('guest.qrUsePhone')}
                 </div>
                 <p className="text-[10px] text-[#665249] leading-snug mt-0.5">
-                  Agítalo como palo de piñata sin perder tu lugar.
+                  {t('guest.qrUsePhoneDesc')}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setQrOpen(false)}
-                aria-label="Ocultar QR personal"
+                aria-label={t('guest.qrHideAria')}
                 className="p-1 rounded hover:bg-[#EFE4CC] text-[#261A16] shrink-0 transition"
               >
                 <X className="w-3.5 h-3.5" />
@@ -602,12 +607,12 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
                   : 'bg-[#F6ECD6] border-[#261A16]/25 text-[#665249]'
               }`}
             >
-              {isLinked ? '✓ Celular vinculado' : 'Escanea con tu celular'}
+              {isLinked ? t('guest.qrLinkedBadge') : t('guest.qrScanBadge')}
             </div>
 
             {qrDataUrl && (
               <div className="bg-white rounded-[4px] border-[1.5px] border-[#261A16] p-1.5">
-                <img src={qrDataUrl} alt="QR personal para vincular tu celular" className="w-full h-auto" />
+                <img src={qrDataUrl} alt={t('guest.qrAlt')} className="w-full h-auto" />
               </div>
             )}
 
@@ -619,7 +624,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
               }`}
             >
               {linkCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-              {linkCopied ? '¡Copiado!' : 'Copiar link'}
+              {linkCopied ? t('common.copied') : t('common.copyLink')}
             </button>
           </div>
         </aside>
@@ -692,7 +697,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
               <div className="flex items-center justify-between text-[10px] font-extrabold">
                 <span className="inline-flex items-center gap-1 text-[#7A3F00]">
                   <Music2 className="w-3 h-3 animate-pulse" />
-                  ¡Tiempo! Terminando canción...
+                  {t('queue.timesUpSong')}
                 </span>
               </div>
               <div className="w-full h-2.5 rounded-[3px] bg-[#EFE4CC] overflow-hidden border-[1.5px] border-[#261A16]">
@@ -704,7 +709,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
               <div className="flex items-center justify-between text-[10px] font-extrabold">
                 <span className="inline-flex items-center gap-1 text-[#C82829]">
                   <Music2 className="w-3 h-3 animate-pulse" />
-                  Suena la canción
+                  {t('guest.songPlaying')}
                 </span>
                 {secondsRemaining !== null && (
                   <span className="font-mono text-[#261A16]">{secondsRemaining}s</span>
@@ -722,7 +727,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
           <div className="kermes-perf pt-1.5">
             <div className="flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#665249] mb-1">
               <Users className="w-3 h-3" />
-              Palos de piñata · {connectedPlayers.length}
+              {t('guest.sticksCount', { count: connectedPlayers.length })}
             </div>
             <ul className="max-h-32 overflow-y-auto space-y-0.5">
               {connectedPlayers.map((p) => {
@@ -738,11 +743,11 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
                     <span className="truncate flex-1">
                       {p.name}
                       {p.id === playerId && (
-                        <span className={active ? 'text-[#FBF7EE]/70' : 'text-[#665249]'}> (tú)</span>
+                        <span className={active ? 'text-[#FBF7EE]/70' : 'text-[#665249]'}> {t('common.youTag')}</span>
                       )}
                     </span>
                     {(p.linkedDevices ?? 1) > 1 && (
-                      <Smartphone className="w-3 h-3 shrink-0 opacity-70" aria-label="Celular vinculado" />
+                      <Smartphone className="w-3 h-3 shrink-0 opacity-70" aria-label={t('guest.qrLinkedBadge')} />
                     )}
                   </li>
                 );
@@ -758,7 +763,7 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
           {isLinked && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#2A7B4F] border-[1.5px] border-[#261A16] text-[10px] font-extrabold uppercase tracking-wide text-[#FBF7EE]">
               <Smartphone className="w-3 h-3" />
-              Celular vinculado · agita o usa Espacio
+              {t('guest.linkedBanner')}
             </span>
           )}
           {lastOutcome && (
@@ -772,10 +777,10 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
               }`}
             >
               {lastOutcome.outcome === 'miss'
-                ? '¡Esquivó! Intenta de nuevo'
+                ? t('guest.outcomeMiss')
                 : lastOutcome.outcome === 'critical'
-                  ? `¡Golpazo! (${Math.round(lastOutcome.power * 100)}%)`
-                  : `¡Golpe! (${Math.round(lastOutcome.power * 100)}%)`}
+                  ? t('guest.outcomeCrit', { power: Math.round(lastOutcome.power * 100) })
+                  : t('guest.outcomeHit', { power: Math.round(lastOutcome.power * 100) })}
             </span>
           )}
           <div className="flex items-center gap-2">
@@ -793,9 +798,9 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             >
               <Zap className="w-4 h-4" />
               <kbd className="font-mono text-xs bg-[#FBF7EE] text-[#261A16] border border-[#261A16] rounded px-1.5 py-0.5">
-                Espacio
+                {t('common.spaceKey')}
               </kbd>
-              o clic para golpear
+              {t('guest.strikeBtnSuffix')}
             </button>
             {canPassTurn && (
               <button
@@ -805,10 +810,10 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
                   onPassTurn();
                 }}
                 className="loteria-btn inline-flex items-center gap-1.5 px-3 py-3 rounded-[6px] bg-[#E5A91A] text-[#261A16] text-xs font-extrabold uppercase"
-                title="Ceder turno al siguiente"
+                title={t('guest.passTitle')}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                Ceder
+                {t('guest.passShort')}
               </button>
             )}
           </div>
@@ -822,17 +827,17 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
             <div className="loteria-card-inner border-[#C82829] p-5 text-center space-y-3">
               <div className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#C82829] text-[#FBF7EE] font-display text-xl font-black uppercase tracking-wider border-[3px] border-double border-[#FBF7EE] outline-2 outline-[#261A16] -rotate-2 shadow-[3px_3px_0_#261A16]">
                 <Trophy className="w-4 h-4" />
-                ¡Buenas!
+                {t('victory.stamp')}
               </div>
               <h2 className="font-display text-2xl font-black text-[#261A16]">
                 {roomState.stats.breakerPlayerId === playerId
-                  ? '¡Tú la rompiste! 🏆'
-                  : '¡A recoger dulces! 🍬'}
+                  ? t('victory.youBroke')
+                  : t('victory.headline')}
               </h2>
               <p className="text-sm text-[#665249]">
-                Golpe final de{' '}
+                {t('victory.finalHitShort')}{' '}
                 <strong className="text-[#261A16] bg-[#E5A91A]/45 px-1.5 py-0.5 rounded-[3px]">
-                  {roomState.stats.breakerName || 'Anfitrión'}
+                  {roomState.stats.breakerName || t('common.host')}
                 </strong>
               </p>
               <div className="grid grid-cols-3 gap-2">
@@ -840,23 +845,23 @@ export const DesktopGuestStage: React.FC<DesktopGuestStageProps> = ({
                   <div className="font-mono text-xl font-bold text-[#2A7B4F]">
                     {roomState.stats.totalHits}
                   </div>
-                  <div className="text-[9px] text-[#665249] font-bold uppercase">Acertados</div>
+                  <div className="text-[9px] text-[#665249] font-bold uppercase">{t('victory.hits')}</div>
                 </div>
                 <div className="rounded-[5px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] p-2">
                   <div className="font-mono text-xl font-bold text-[#F08A1A]">
                     {roomState.stats.totalMisses}
                   </div>
-                  <div className="text-[9px] text-[#665249] font-bold uppercase">Esquivados</div>
+                  <div className="text-[9px] text-[#665249] font-bold uppercase">{t('victory.dodged')}</div>
                 </div>
                 <div className="rounded-[5px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] p-2">
                   <div className="font-mono text-xl font-bold text-[#1E6FA8]">
                     {Math.round(roomState.stats.strongestHitPower * 100)}%
                   </div>
-                  <div className="text-[9px] text-[#665249] font-bold uppercase">Más fuerte</div>
+                  <div className="text-[9px] text-[#665249] font-bold uppercase">{t('victory.strongest')}</div>
                 </div>
               </div>
               <p className="text-[11px] text-[#665249]">
-                Esperando a que el anfitrión cuelgue otra piñata...
+                {t('victory.waitingHost')}
               </p>
             </div>
           </div>

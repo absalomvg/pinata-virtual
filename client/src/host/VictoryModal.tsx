@@ -1,6 +1,7 @@
 import React from 'react';
 import { RotateCcw, Settings, Trophy, Zap } from 'lucide-react';
 import type { RoomState } from '../../../shared/types';
+import { useI18n } from '../i18n';
 
 interface VictoryModalProps {
   roomState: RoomState;
@@ -13,6 +14,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   onPlayAgain,
   onOpenGallery,
 }) => {
+  const { t } = useI18n();
   const { stats } = roomState;
 
   return (
@@ -26,15 +28,15 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           <div className="space-y-2 pt-1">
             <div className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#C82829] text-[#FBF7EE] font-display text-xl font-black uppercase tracking-wider border-[3px] border-double border-[#FBF7EE] outline-2 outline-[#261A16] -rotate-2 shadow-[3px_3px_0_#261A16]">
               <Trophy className="w-4 h-4" />
-              ¡Buenas!
+              {t('victory.stamp')}
             </div>
             <h2 className="font-display text-3xl font-black tracking-tight text-[#261A16]">
-              ¡A recoger dulces! 🍬
+              {t('victory.headline')}
             </h2>
             <p className="text-sm text-[#665249]">
-              El golpe final fue de{' '}
+              {t('victory.finalHit')}{' '}
               <strong className="text-[#261A16] bg-[#E5A91A]/45 px-1.5 py-0.5 rounded-[3px]">
-                {stats.breakerName || 'Anfitrión'}
+                {stats.breakerName || t('common.host')}
               </strong>
             </p>
           </div>
@@ -43,13 +45,13 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             <div className="rounded-[5px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] p-2.5">
               <div className="font-mono text-2xl font-bold text-[#2A7B4F]">{stats.totalHits}</div>
               <div className="text-[10px] text-[#665249] font-bold uppercase tracking-wide">
-                Acertados
+                {t('victory.hits')}
               </div>
             </div>
             <div className="rounded-[5px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] p-2.5">
               <div className="font-mono text-2xl font-bold text-[#F08A1A]">{stats.totalMisses}</div>
               <div className="text-[10px] text-[#665249] font-bold uppercase tracking-wide">
-                Esquivados
+                {t('victory.dodged')}
               </div>
             </div>
             <div className="rounded-[5px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] p-2.5">
@@ -57,7 +59,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                 {Math.round(stats.strongestHitPower * 100)}%
               </div>
               <div className="text-[10px] text-[#665249] font-bold uppercase tracking-wide">
-                Más fuerte
+                {t('victory.strongest')}
               </div>
             </div>
           </div>
@@ -65,7 +67,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           {stats.strongestHitPlayer && (
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-[#E5A91A]/35 border-[1.5px] border-[#261A16] text-xs font-bold text-[#261A16]">
               <Zap className="w-3.5 h-3.5 text-[#C82829]" />
-              Golpe más potente: <strong>{stats.strongestHitPlayer}</strong>
+              {t('victory.strongestBanner')} <strong>{stats.strongestHitPlayer}</strong>
             </div>
           )}
 
@@ -76,7 +78,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               className="loteria-btn flex-1 inline-flex items-center justify-center gap-2 py-3 px-4 rounded-[4px] font-extrabold text-xs uppercase tracking-wider bg-[#C82829] text-[#FBF7EE]"
             >
               <RotateCcw className="w-4 h-4" />
-              Colgar otra piñata
+              {t('victory.playAgain')}
             </button>
             <button
               type="button"
@@ -84,7 +86,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               className="loteria-btn inline-flex items-center justify-center gap-2 py-3 px-4 rounded-[4px] font-extrabold text-xs uppercase tracking-wider bg-[#F6ECD6] text-[#261A16]"
             >
               <Settings className="w-4 h-4" />
-              Ajustes
+              {t('common.settings')}
             </button>
           </div>
         </div>

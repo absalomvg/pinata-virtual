@@ -127,4 +127,32 @@ describe('PhysicsRig', () => {
       expect(activated.size).toBe(3);
     }
   });
+
+  it('converts a portion of valid in-zone strikes into last-second rope-yank dodges', () => {
+    // Low rng (< dodgeChance) -> valid in-zone strike is turned into a playful dodge & upward yank
+    const dodgeRig = new PhysicsRig({ difficulty: 'hard', strikeZoneMode: 'classic', rng: () => 0.1 });
+    dodgeRig.step(0.016);
+    const dodged = dodgeRig.evaluateSwing(0.8, 0, 0.9);
+    expect(dodged.hit).toBe(false);
+    expect(dodged.sweetSpot).toBe(false);
+
+    // After stepping, the piñata is actively dodging upward from the triggered yank
+    let sawDodging = false;
+    for (let i = 0; i < 20; i++) {
+      if (dodgeRig.step(0.02).isDodging) sawDodging = true;
+    }
+    expect(sawDodging).toBe(true);
+
+    // High rng (> dodgeChance) -> valid in-zone strike lands cleanly
+    const hitRig = new PhysicsRig({ difficulty: 'hard', strikeZoneMode: 'classic', rng: () => 0.95 });
+    hitRig.step(0.016);
+    const landed = hitRig.evaluateSwing(0.8, 0, 0.9);
+    expect(landed.hit).toBe(true);
+    expect(landed.sweetSpot).toBe(true);
+
+    // Off difficulty never dodges even with rng = 0
+    const offRig = new PhysicsRig({ difficulty: 'off', strikeZoneMode: 'classic', rng: () => 0 });
+    offRig.step(0.016);
+    expect(offRig.evaluateSwing(0.8, 0, 0.9).hit).toBe(true);
+  });
 });

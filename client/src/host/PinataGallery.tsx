@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ExternalLink,
+  Infinity as InfinityIcon,
   Music2,
   Pencil,
   RotateCcw,
@@ -23,6 +24,7 @@ import {
 } from '../../../shared/types';
 import { MobileFeedbackEngine } from '../controller/hapticAudio';
 import { BG_PLAYLIST_TRACKS } from '../engine/HostAudio';
+import { useI18n } from '../i18n';
 import { extractYouTubeVideoId } from './YouTubeSongPlayer';
 
 interface PinataGalleryProps {
@@ -48,6 +50,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   onSelectPlaylistTrack,
   onOpenRemoteQr,
 }) => {
+  const { t } = useI18n();
   const previewAudioRef = useRef<MobileFeedbackEngine | null>(null);
   if (!previewAudioRef.current) {
     previewAudioRef.current = new MobileFeedbackEngine();
@@ -129,7 +132,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
   const handleSaveSong = () => {
     const id = extractYouTubeVideoId(youtubeInput);
     if (!id) {
-      setYoutubeError('Pega un link o ID válido de YouTube (11 caracteres).');
+      setYoutubeError(t('gallery.ytInvalid'));
       return;
     }
     setYoutubeError(null);
@@ -149,10 +152,10 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
               </div>
               <div className="min-w-0">
                 <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
-                  Reglas y ajustes
+                  {t('gallery.title')}
                 </h3>
                 <p className="text-[11px] text-[#665249]">
-                  Dificultad, turnos, sonidos y canción por turno
+                  {t('gallery.subtitle')}
                 </p>
               </div>
             </div>
@@ -165,18 +168,18 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     onOpenRemoteQr();
                   }}
                   className="loteria-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-[5px] bg-[#1E6FA8] text-[#FBF7EE] text-[11px] font-extrabold uppercase tracking-wide shrink-0"
-                  title="Abrir QR privado para controlar la sala desde tu celular"
+                  title={t('gallery.remoteTitle')}
                 >
                   <Smartphone className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Control celular</span>
+                  <span className="hidden sm:inline">{t('gallery.remoteBtn')}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={onClose}
                 className="loteria-btn p-2 rounded-[5px] bg-[#F6ECD6] text-[#261A16] shrink-0"
-                title="Cerrar ajustes"
-                aria-label="Cerrar ajustes"
+                title={t('gallery.closeAria')}
+                aria-label={t('gallery.closeAria')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -187,9 +190,9 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
           <div className="grid grid-cols-3 gap-1 p-1 rounded-[6px] bg-[#F6ECD6] border-2 border-[#261A16]">
             {(
               [
-                { id: 'difficulty', label: 'Dificultad', icon: Target },
-                { id: 'turns', label: 'Turnos', icon: Users },
-                { id: 'audio', label: 'Audio', icon: Volume2 },
+                { id: 'difficulty', label: t('gallery.tabDifficulty'), icon: Target },
+                { id: 'turns', label: t('gallery.tabTurns'), icon: Users },
+                { id: 'audio', label: t('gallery.tabAudio'), icon: Volume2 },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -224,16 +227,16 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
             >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#261A16]/20 pb-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#261A16]">
-                    Dificultad de la piñata
+                    {t('gallery.difficultyTitle')}
                   </h4>
                   <span className="font-mono text-[10px] font-bold text-[#665249]">
                     {
                       (
                         {
-                          off: 'Quieta',
-                          easy: 'Suave',
-                          normal: 'Fiesta',
-                          hard: 'Difícil',
+                          off: t('evasion.off'),
+                          easy: t('evasion.easy'),
+                          normal: t('evasion.normal'),
+                          hard: t('evasion.hard'),
                         } as Record<EvasionDifficulty, string>
                       )[config.evasion]
                     }{' '}
@@ -241,9 +244,9 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     {
                       (
                         {
-                          quick: '8–14 golpes',
-                          classic: '15–26 golpes',
-                          epic: '25–38 golpes',
+                          quick: t('durability.quickHits'),
+                          classic: t('durability.classicHits'),
+                          epic: t('durability.epicHits'),
                         } as Record<DurabilityPreset, string>
                       )[config.durability]
                     }
@@ -252,25 +255,25 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
 
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                    Zona de golpe
+                    {t('gallery.strikeZoneLabel')}
                   </label>
                   <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                     {(
                       [
                         {
                           id: 'classic',
-                          label: '🎯 Clásico',
-                          desc: '1 círculo grande',
+                          label: `🎯 ${t('strike.classic')}`,
+                          desc: t('strike.classicDesc'),
                         },
                         {
                           id: 'small',
-                          label: '🔴 Precisión',
-                          desc: '1 círculo pequeño',
+                          label: `🔴 ${t('strike.precision')}`,
+                          desc: t('strike.smallDesc'),
                         },
                         {
                           id: 'triple',
-                          label: '✨ 3 Puntos',
-                          desc: '3 círculos por turno',
+                          label: `✨ ${t('strike.triple')}`,
+                          desc: t('strike.tripleDesc'),
                         },
                       ] as Array<{ id: StrikeZoneMode; label: string; desc: string }>
                     ).map((opt) => {
@@ -296,15 +299,15 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
 
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                    Movimiento de cuerda
+                    {t('gallery.evasionLabel')}
                   </label>
                   <div className="grid grid-cols-4 gap-1 p-1 rounded-[5px] bg-[#FBF7EE] border-[1.5px] border-[#261A16]">
                     {(
                       [
-                        { id: 'off', label: 'Quieta' },
-                        { id: 'easy', label: 'Suave' },
-                        { id: 'normal', label: 'Fiesta' },
-                        { id: 'hard', label: 'Difícil' },
+                        { id: 'off', label: t('evasion.off') },
+                        { id: 'easy', label: t('evasion.easy') },
+                        { id: 'normal', label: t('evasion.normal') },
+                        { id: 'hard', label: t('evasion.hard') },
                       ] as Array<{ id: EvasionDifficulty; label: string }>
                     ).map((opt) => {
                       const selected = config.evasion === opt.id;
@@ -328,14 +331,14 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
 
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                    Resistencia
+                    {t('gallery.durabilityLabel')}
                   </label>
                   <div className="grid grid-cols-3 gap-1 p-1 rounded-[5px] bg-[#FBF7EE] border-[1.5px] border-[#261A16]">
                     {(
                       [
-                        { id: 'quick', label: 'Rápida', hits: '8–14 golpes' },
-                        { id: 'classic', label: 'Clásica', hits: '15–26 golpes' },
-                        { id: 'epic', label: 'Épica', hits: '25–38 golpes' },
+                        { id: 'quick', label: t('durability.quick'), hits: t('durability.quickHits') },
+                        { id: 'classic', label: t('durability.classic'), hits: t('durability.classicHits') },
+                        { id: 'epic', label: t('durability.epic'), hits: t('durability.epicHits') },
                       ] as Array<{ id: DurabilityPreset; label: string; hits: string }>
                     ).map((opt) => {
                       const selected = config.durability === opt.id;
@@ -374,7 +377,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
             >
                 <div className="flex items-center justify-between gap-2 border-b border-[#261A16]/20 pb-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#261A16]">
-                    Modo de turnos
+                    {t('gallery.turnModeTitle')}
                   </h4>
                 </div>
 
@@ -383,13 +386,13 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     [
                       {
                         id: 'queue',
-                        label: 'Varios celulares',
-                        desc: 'Cada invitado conecta su celular con el QR o PIN y espera su turno en la cola.',
+                        label: t('turnMode.queue'),
+                        desc: t('turnMode.queueDesc'),
                       },
                       {
                         id: 'pass_phone',
-                        label: 'Pasar un celular',
-                        desc: 'Un solo teléfono va pasando de mano en mano entre los invitados.',
+                        label: t('turnMode.passPhone'),
+                        desc: t('turnMode.passPhoneDesc'),
                       },
                     ] as Array<{ id: TurnMode; label: string; desc: string }>
                   ).map((opt) => {
@@ -411,6 +414,51 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     );
                   })}
                 </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
+                    {t('rhythm.label')}
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          continuousMode: false,
+                          label: t('rhythm.song'),
+                          desc: t('rhythm.songDesc'),
+                          icon: Music2,
+                        },
+                        {
+                          continuousMode: true,
+                          label: t('rhythm.free'),
+                          desc: t('rhythm.freeDesc'),
+                          icon: InfinityIcon,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const selected = config.continuousMode === opt.continuousMode;
+                      const Icon = opt.icon;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => onUpdateConfig({ continuousMode: opt.continuousMode })}
+                          className={`text-left px-3.5 py-3 rounded-[5px] border-[1.5px] transition h-full flex flex-col justify-start ${
+                            selected
+                              ? 'bg-[#261A16] border-[#261A16] text-[#FBF7EE]'
+                              : 'bg-[#FBF7EE] border-[#261A16]/30 text-[#261A16] hover:border-[#261A16]'
+                          }`}
+                        >
+                          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold">
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{opt.label}</span>
+                          </div>
+                          <div className="text-[11px] opacity-80 mt-1 leading-snug">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
             </div>
 
             <div
@@ -424,25 +472,25 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
             >
                 <div className="flex items-center justify-between gap-2 border-b border-[#261A16]/20 pb-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#261A16]">
-                    Sonidos y canción
+                    {t('gallery.audioTitle')}
                   </h4>
                 </div>
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                      Sonido en el celular
+                      {t('gallery.phoneSoundLabel')}
                     </label>
                     <span className="text-[10px] font-semibold text-[#665249]">
-                      Toca para probar
+                      {t('gallery.tapToTest')}
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-1 p-1 rounded-[5px] bg-[#FBF7EE] border-[1.5px] border-[#261A16]">
                     {(
                       [
-                        { id: 'boxing_bell', label: '🔔 Campana' },
-                        { id: 'party_horn', label: '🎺 Corneta' },
-                        { id: 'cowbell', label: '🥁 Cencerro' },
+                        { id: 'boxing_bell', label: `🔔 ${t('sound.bell')}` },
+                        { id: 'party_horn', label: `🎺 ${t('sound.horn')}` },
+                        { id: 'cowbell', label: `🥁 ${t('sound.cowbell')}` },
                       ] as Array<{ id: FeedbackSound; label: string }>
                     ).map((opt) => {
                       const selected = config.defaultSound === opt.id;
@@ -472,7 +520,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                      Música de fondo · Loop
+                      {t('gallery.bgMusicLabel')}
                     </label>
                     <button
                       type="button"
@@ -489,7 +537,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                       ) : (
                         <Volume2 className="w-3 h-3" />
                       )}
-                      {bgMusicPaused ? 'Reanudar' : 'Pausar'}
+                      {bgMusicPaused ? t('common.resume') : t('common.pause')}
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -506,7 +554,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                               ? 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]'
                               : 'bg-[#FBF7EE] text-[#261A16] border-[#261A16]/25 hover:border-[#261A16]'
                           }`}
-                          title={bgMusicDisabled ? 'Pausada durante el turno' : track.title}
+                          title={bgMusicDisabled ? t('gallery.bgMusicPausedTurn') : track.title}
                         >
                           {idx + 1}. {track.title}
                         </button>
@@ -526,7 +574,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                       <div className="w-12 h-9 sm:w-16 sm:h-12 rounded-[4px] border-[1.5px] border-[#261A16] overflow-hidden bg-[#1C1412] shrink-0">
                         <img
                           src={currentThumb}
-                          alt={currentSongMeta?.title || 'Canción actual de YouTube'}
+                          alt={currentSongMeta?.title || t('gallery.turnSongYoutubeFallback')}
                           className="w-full h-full object-cover"
                         />
                       </div>
@@ -536,19 +584,19 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                         <Music2 className="w-3 h-3 shrink-0" />
                         <span className="truncate">
                           {isDefaultLocalTurnSong
-                            ? 'Canción de cada turno · Pista local'
-                            : 'Canción de cada turno · YouTube'}
+                            ? t('gallery.turnSongLocal')
+                            : t('gallery.turnSongYoutube')}
                         </span>
                       </div>
                       <div className="text-sm font-extrabold text-[#261A16] truncate mt-0.5">
                         {isDefaultLocalTurnSong
-                          ? '¡Dale, dale, dale! (Clásica)'
-                          : currentSongMeta?.title || 'Canción de YouTube'}
+                          ? t('gallery.turnSongLocalTitle')
+                          : currentSongMeta?.title || t('gallery.turnSongYoutubeFallback')}
                       </div>
                       <div className="text-[11px] text-[#665249] truncate">
                         {isDefaultLocalTurnSong
-                          ? '0:19 tiempo de golpe · 0:24 cierre de pista'
-                          : `${currentSongMeta?.author ? `${currentSongMeta.author} · ` : ''}El turno dura lo que dura este video`}
+                          ? t('gallery.turnSongLocalMeta')
+                          : `${currentSongMeta?.author ? `${currentSongMeta.author} · ` : ''}${t('gallery.turnSongYoutubeMeta')}`}
                       </div>
                     </div>
                   </div>
@@ -559,7 +607,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     className="loteria-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-xs font-extrabold uppercase shrink-0"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    {isDefaultLocalTurnSong ? 'Cambiar' : 'Editar'}
+                    {isDefaultLocalTurnSong ? t('gallery.change') : t('gallery.edit')}
                   </button>
                 </div>
             </div>
@@ -571,7 +619,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
               onClick={onClose}
               className="loteria-btn px-6 py-2.5 rounded-[4px] bg-[#C82829] text-[#FBF7EE] font-extrabold text-sm uppercase tracking-wider"
             >
-              Listo, ¡a jugar!
+              {t('gallery.readyBtn')}
             </button>
           </div>
         </div>
@@ -598,17 +646,17 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                     YouTube
                   </span>
                   <h3 className="font-display text-2xl font-black text-[#261A16] leading-tight">
-                    Canción de cada turno
+                    {t('gallery.ytEditorTitle')}
                   </h3>
                   <p className="text-xs text-[#665249] mt-0.5">
-                    Revisa la vista previa o pega otro link de YouTube para cambiarla.
+                    {t('gallery.ytEditorSubtitle')}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSongEditorOpen(false)}
                   className="loteria-btn p-1.5 rounded-[4px] bg-[#F6ECD6] text-[#261A16] shrink-0"
-                  aria-label="Cerrar editor de canción"
+                  aria-label={t('gallery.ytCloseAria')}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -620,7 +668,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                   <iframe
                     key={previewVideoId}
                     src={`https://www.youtube.com/embed/${previewVideoId}?rel=0`}
-                    title={previewSongMeta?.title || 'Vista previa de canción en YouTube'}
+                    title={previewSongMeta?.title || t('gallery.ytFallbackVideo')}
                     className="w-full h-full"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
@@ -637,7 +685,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                             : 'bg-[#2A7B4F] text-[#FBF7EE]'
                         }`}
                       >
-                        {isDraftChanged ? 'Vista previa nueva' : 'Canción actual'}
+                        {isDraftChanged ? t('gallery.ytPreviewNew') : t('gallery.ytCurrent')}
                       </span>
                       {previewSongMeta?.author && (
                         <span className="text-[11px] font-semibold text-[#665249] truncate">
@@ -646,7 +694,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                       )}
                     </div>
                     <div className="text-sm font-extrabold text-[#261A16] leading-snug">
-                      {previewSongMeta?.title || 'Video de YouTube'}
+                      {previewSongMeta?.title || t('gallery.ytFallbackVideo')}
                     </div>
                     <a
                       href={`https://www.youtube.com/watch?v=${previewVideoId}`}
@@ -665,7 +713,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
               <div className="kermes-perf pt-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#261A16]">
-                    Cambiar link de YouTube
+                    {t('gallery.ytChangeLabel')}
                   </label>
                   {previewVideoId !== DEFAULT_YOUTUBE_VIDEO_ID && (
                     <button
@@ -679,7 +727,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                       className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#1E6FA8] hover:underline"
                     >
                       <RotateCcw className="w-3 h-3" />
-                      Usar canción clásica
+                      {t('gallery.ytUseClassic')}
                     </button>
                   )}
                 </div>
@@ -700,7 +748,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                   youtubeInput.trim() !== '' &&
                   !draftVideoId && (
                     <p className="text-[11px] font-semibold text-[#C82829]">
-                      Aún no reconocemos un link o ID válido de YouTube.
+                      {t('gallery.ytUnrecognized')}
                     </p>
                   )
                 )}
@@ -713,7 +761,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                   onClick={() => setSongEditorOpen(false)}
                   className="loteria-btn flex-1 py-2.5 px-4 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-xs font-extrabold uppercase tracking-wider"
                 >
-                  Cancelar
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -721,7 +769,7 @@ export const PinataGallery: React.FC<PinataGalleryProps> = ({
                   onClick={handleSaveSong}
                   className="loteria-btn flex-1 py-2.5 px-4 rounded-[4px] bg-[#C82829] text-[#FBF7EE] text-xs font-extrabold uppercase tracking-wider disabled:opacity-45"
                 >
-                  Guardar cambios
+                  {t('common.save')}
                 </button>
               </div>
             </div>

@@ -43,11 +43,14 @@ import {
   type ServerSwingEvent,
 } from '../../../shared/types';
 import { HelpGuideModal } from '../components/HelpGuideModal';
+import { LanguageToggleButton } from '../components/LanguageToggleButton';
+import { RestartRoundConfirmModal } from '../components/RestartRoundConfirmModal';
 import { RoundIntroBanner } from '../components/RoundIntroBanner';
 import { BG_PLAYLIST_TRACKS, HostAudio } from '../engine/HostAudio';
 import { PinataScene } from '../engine/PinataScene';
 import { generatePresetThumbnails, getCachedThumbnail } from '../engine/pinataThumbnails';
 import { PapelPicadoBanner } from '../components/FestiveDecor';
+import { useI18n, type TranslationKey } from '../i18n';
 import {
   getHostToken,
   removeHostSession,
@@ -68,12 +71,12 @@ interface FloatingCallout {
   color: string;
 }
 
-const DAMAGE_STAGE_BADGE: Record<number, { label: string; className: string }> = {
-  0: { label: 'Intacta', className: 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]' },
-  1: { label: 'Maltratada', className: 'bg-[#E5A91A] text-[#261A16] border-[#261A16]' },
-  2: { label: '¡Perdiendo piezas!', className: 'bg-[#F08A1A] text-[#261A16] border-[#261A16]' },
-  3: { label: '¡A punto de romperse!', className: 'bg-[#C82829] text-[#FBF7EE] border-[#261A16] animate-pulse' },
-  4: { label: '¡Buenas! Rota', className: 'bg-[#D91E63] text-[#FBF7EE] border-[#261A16]' },
+const DAMAGE_STAGE_BADGE: Record<number, { labelKey: TranslationKey; className: string }> = {
+  0: { labelKey: 'stage.0', className: 'bg-[#2A7B4F] text-[#FBF7EE] border-[#261A16]' },
+  1: { labelKey: 'stage.1', className: 'bg-[#E5A91A] text-[#261A16] border-[#261A16]' },
+  2: { labelKey: 'stage.2', className: 'bg-[#F08A1A] text-[#261A16] border-[#261A16]' },
+  3: { labelKey: 'stage.3', className: 'bg-[#C82829] text-[#FBF7EE] border-[#261A16] animate-pulse' },
+  4: { labelKey: 'stage.4', className: 'bg-[#D91E63] text-[#FBF7EE] border-[#261A16]' },
 };
 
 interface HostViewProps {
@@ -87,6 +90,9 @@ export const HostView: React.FC<HostViewProps> = ({
   initialRoomState = null,
   onNavigate,
 }) => {
+  const { t, translateServerError, getPresetText } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const normalizedCode = normalizeRoomCode(roomCode);
   const matchesInitial = Boolean(
     initialRoomState && normalizeRoomCode(initialRoomState.code) === normalizedCode,
@@ -138,6 +144,7 @@ export const HostView: React.FC<HostViewProps> = ({
   const [showVictoryModal, setShowVictoryModal] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const [restartConfirmOpen, setRestartConfirmOpen] = useState(false);
   const [closingRoom, setClosingRoom] = useState(false);
 
   const pinataPickerRef = useRef<HTMLDivElement | null>(null);
@@ -268,29 +275,30 @@ export const HostView: React.FC<HostViewProps> = ({
   }, [roomState?.turnStartedAt]);
 
   const pushCallout = useCallback((result: HitResultPayload) => {
+    const tr = tRef.current;
     const id = `${result.swingId}-${Date.now()}`;
-    let text = '¡DALE!';
+    let text = tr('callout.hit2');
     let color = '#E5A91A';
 
     if (result.outcome === 'miss') {
-      text = '¡ESQUIVÓ!';
+      text = tr('callout.miss');
       color = '#E3EFF5';
     } else if (result.outcome === 'critical') {
-      text = '¡GOLPAZO!';
+      text = tr('callout.critical');
       color = '#F08A1A';
     } else if (result.outcome === 'break') {
-      text = '¡BUENAS!';
+      text = tr('callout.break');
       color = '#C82829';
     } else {
-      const words = ['¡TOMA!', '¡DALE!', '¡PUM!', '¡BUENAS!'];
+      const words = [tr('callout.hit1'), tr('callout.hit2'), tr('callout.hit3'), tr('callout.hit4')];
       text = words[Math.floor(Math.random() * words.length)];
       color = '#E5A91A';
     }
 
     const subtext =
       result.outcome === 'miss'
-        ? `${result.playerName} abanicó el aire`
-        : `${result.playerName} · ${Math.round(result.power * 100)}% fuerza`;
+        ? tr('callout.missSub', { name: result.playerName })
+        : tr('callout.hitSub', { name: result.playerName, power: Math.round(result.power * 100) });
 
     setCallouts((prev) => [...prev.slice(-3), { id, text, subtext, color }]);
     window.setTimeout(() => {
@@ -646,6 +654,7 @@ export const HostView: React.FC<HostViewProps> = ({
         !helpOpen &&
         !remoteQrOpen &&
         !closeConfirmOpen &&
+        !restartConfirmOpen &&
         !pinataPickerOpen &&
         document.activeElement?.tagName !== 'INPUT'
       ) {
@@ -661,6 +670,7 @@ export const HostView: React.FC<HostViewProps> = ({
     helpOpen,
     remoteQrOpen,
     closeConfirmOpen,
+    restartConfirmOpen,
     pinataPickerOpen,
     triggerTestSwing,
   ]);
@@ -679,6 +689,7 @@ export const HostView: React.FC<HostViewProps> = ({
 
   const currentPresetIndex = findPresetIndex(roomState?.config.presetId);
   const currentPreset = PINATA_PRESETS[currentPresetIndex];
+  const currentPresetText = getPresetText(currentPreset);
   const isDefaultLocalTurnSong =
     (roomState?.config.turnYoutubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID) === DEFAULT_YOUTUBE_VIDEO_ID;
   const isTurnRunning = Boolean(roomState?.turnActive) || turnStarting;
@@ -689,7 +700,7 @@ export const HostView: React.FC<HostViewProps> = ({
     () => roomState?.players.find((p) => p.id === roomState.activePlayerId) ?? null,
     [roomState?.players, roomState?.activePlayerId],
   );
-  const currentTrackTitle = BG_PLAYLIST_TRACKS[currentTrackIndex]?.title ?? 'Música';
+  const currentTrackTitle = BG_PLAYLIST_TRACKS[currentTrackIndex]?.title ?? t('common.music');
 
   // Auto-close piñata dropdown and auto-hide QR & Strike Zone panel once on first turn start
   useEffect(() => {
@@ -916,7 +927,7 @@ export const HostView: React.FC<HostViewProps> = ({
       (ack: HostRemotePairAck) => {
         if (!ack?.ok || !ack.pairToken) {
           setRemoteQrLoading(false);
-          setRemoteQrError(ack?.error || 'No se pudo generar el QR de anfitrión.');
+          setRemoteQrError(ack?.error ? translateServerError(ack.error) : t('host.remoteQrFail'));
           return;
         }
         const remoteUrl = `${window.location.origin}/join/${roomState.code}?hostRemote=${encodeURIComponent(ack.pairToken)}`;
@@ -931,7 +942,7 @@ export const HostView: React.FC<HostViewProps> = ({
           })
           .catch(() => {
             setRemoteQrLoading(false);
-            setRemoteQrError('Error al renderizar el código QR.');
+            setRemoteQrError(t('host.remoteQrRenderFail'));
           });
       },
     );
@@ -967,8 +978,8 @@ export const HostView: React.FC<HostViewProps> = ({
     if (!joinUrl || !canNativeShare) return;
     try {
       await navigator.share({
-        title: roomState?.title || 'Piñata Virtual',
-        text: `¡Únete a la piñata virtual! PIN: ${formattedPin}`,
+        title: roomState?.title || t('home.title'),
+        text: t('host.shareText', { pin: formattedPin }),
         url: joinUrl,
       });
     } catch {
@@ -1002,7 +1013,7 @@ export const HostView: React.FC<HostViewProps> = ({
           <div className="loteria-card max-w-sm w-full">
             <div className="loteria-card-inner border-[#1E6FA8] p-7 text-center space-y-3">
               <div className="text-5xl animate-bounce">🪅</div>
-              <h1 className="font-display text-2xl font-black">Conectando con tu sala...</h1>
+              <h1 className="font-display text-2xl font-black">{t('host.connecting')}</h1>
               <p className="inline-block font-mono text-sm font-bold px-3 py-1 rounded bg-[#E5A91A] border-2 border-[#261A16]">
                 PIN {formattedPin}
               </p>
@@ -1021,20 +1032,20 @@ export const HostView: React.FC<HostViewProps> = ({
           <div className="loteria-card max-w-md w-full">
             <div className="loteria-card-inner border-[#C82829] p-7 text-center space-y-4">
               <div className="text-5xl">🪅</div>
-              <h1 className="font-display text-2xl font-black">Esta sala no existe o ya terminó</h1>
+              <h1 className="font-display text-2xl font-black">{t('host.notFoundTitle')}</h1>
               <p className="text-sm text-[#665249] leading-relaxed">
-                El PIN{' '}
+                {t('host.notFoundBodyBefore')}{' '}
                 <strong className="font-mono text-[#261A16] bg-[#F6ECD6] px-1.5 py-0.5 rounded border border-[#261A16]/25">
                   {formattedPin}
                 </strong>{' '}
-                no tiene una sesión activa. Las salas se borran automáticamente al cerrarse.
+                {t('host.notFoundBodyAfter')}
               </p>
               <button
                 type="button"
                 onClick={() => onNavigate('/', true)}
                 className="loteria-btn px-6 py-3 rounded-[4px] bg-[#C82829] text-[#FBF7EE] text-sm font-extrabold uppercase tracking-wider"
               >
-                Ir al inicio
+                {t('common.goHome')}
               </button>
             </div>
           </div>
@@ -1051,13 +1062,13 @@ export const HostView: React.FC<HostViewProps> = ({
           <div className="loteria-card max-w-md w-full">
             <div className="loteria-card-inner border-[#1E6FA8] p-7 text-center space-y-4">
               <div className="text-5xl">🔒</div>
-              <h1 className="font-display text-2xl font-black">Esta sala ya tiene anfitrión</h1>
+              <h1 className="font-display text-2xl font-black">{t('host.unauthorizedTitle')}</h1>
               <p className="text-sm text-[#665249] leading-relaxed">
-                Solo el navegador que creó la sala{' '}
+                {t('host.unauthorizedBodyBefore')}{' '}
                 <strong className="font-mono text-[#261A16] bg-[#F6ECD6] px-1.5 py-0.5 rounded border border-[#261A16]/25">
                   {formattedPin}
                 </strong>{' '}
-                puede controlarla. Puedes entrar como jugador para golpear la piñata.
+                {t('host.unauthorizedBodyAfter')}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                 <button
@@ -1065,14 +1076,14 @@ export const HostView: React.FC<HostViewProps> = ({
                   onClick={() => onNavigate(`/join/${normalizedCode}`, true)}
                   className="loteria-btn px-5 py-2.5 rounded-[4px] bg-[#1E6FA8] text-[#FBF7EE] text-xs font-extrabold uppercase tracking-wider"
                 >
-                  Entrar como jugador
+                  {t('host.joinAsPlayer')}
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('/', true)}
                   className="loteria-btn px-5 py-2.5 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-xs font-extrabold uppercase tracking-wider"
                 >
-                  Volver al inicio
+                  {t('common.backHome')}
                 </button>
               </div>
             </div>
@@ -1104,24 +1115,24 @@ export const HostView: React.FC<HostViewProps> = ({
             }}
             disabled={!roomState}
             aria-expanded={pinataPickerOpen}
-            title="Elegir piñata"
+            title={t('host.choosePinataTitle')}
             className="loteria-btn w-full flex items-center gap-2.5 rounded-[6px] bg-[#FBF7EE] text-[#261A16] pl-1.5 pr-3 py-1.5 disabled:opacity-45"
           >
             <div className="w-9 h-9 rounded-[4px] bg-[#F6ECD6] border border-[#261A16]/20 overflow-hidden flex items-center justify-center shrink-0">
               {presetThumbs[currentPreset.id] && (
                 <img
                   src={presetThumbs[currentPreset.id]}
-                  alt={currentPreset.name}
+                  alt={currentPresetText.name}
                   className="w-8 h-8 object-contain"
                 />
               )}
             </div>
             <div className="flex-1 min-w-0 text-left">
               <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#D91E63] leading-none">
-                Elige la piñata
+                {t('host.choosePinata')}
               </div>
               <div className="text-xs sm:text-sm font-extrabold tracking-tight leading-tight text-[#261A16] truncate mt-0.5">
-                {currentPreset.name}
+                {currentPresetText.name}
               </div>
             </div>
             <ChevronDown
@@ -1137,7 +1148,7 @@ export const HostView: React.FC<HostViewProps> = ({
                 <span
                   className={`px-2 py-0.5 rounded-[4px] border-[1.5px] text-[10px] font-extrabold uppercase tracking-wide ${stageBadge.className}`}
                 >
-                  {stageBadge.label}
+                  {t(stageBadge.labelKey)}
                 </span>
               )}
               {isTurnRunning && (
@@ -1153,15 +1164,15 @@ export const HostView: React.FC<HostViewProps> = ({
                       }`}
                     />
                     {isDodging
-                      ? '¡Esquivando arriba!'
+                      ? t('zone.dodging')
                       : inStrikeZone
-                        ? 'En zona de golpe'
-                        : 'Moviéndose...'}
+                        ? t('zone.inZone')
+                        : t('zone.moving')}
                   </span>
                   <span>·</span>
                   <span className="inline-flex items-center gap-1 text-[#261A16]">
                     <Users className="w-3 h-3" />
-                    {connectedCount} {connectedCount === 1 ? 'palo de piñata' : 'palos de piñata'}
+                    {connectedCount} {connectedCount === 1 ? t('host.stickOne') : t('host.stickMany')}
                   </span>
                 </>
               )}
@@ -1177,15 +1188,16 @@ export const HostView: React.FC<HostViewProps> = ({
               <div className="loteria-card-inner border-[#261A16] p-2.5 max-h-[65dvh] overflow-y-auto space-y-2">
                 <div className="flex items-center justify-between px-0.5 pb-1.5 border-b border-[#261A16]/15">
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#D91E63]">
-                    Elige la piñata
+                    {t('host.choosePinata')}
                   </span>
                   <span className="font-mono text-[10px] font-bold text-[#665249]">
-                    {PINATA_PRESETS.length} diseños
+                    {t('common.designsCount', { count: PINATA_PRESETS.length })}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {PINATA_PRESETS.map((preset) => {
                     const selected = roomState.config.presetId === preset.id;
+                    const pText = getPresetText(preset);
                     return (
                       <button
                         key={preset.id}
@@ -1211,13 +1223,13 @@ export const HostView: React.FC<HostViewProps> = ({
                           {presetThumbs[preset.id] && (
                             <img
                               src={presetThumbs[preset.id]}
-                              alt={preset.name}
+                              alt={pText.name}
                               className="h-20 w-20 object-contain drop-shadow-[0_4px_8px_rgba(38,26,22,0.18)]"
                             />
                           )}
                         </div>
                         <span className="text-xs font-extrabold leading-tight text-center w-full truncate">
-                          {preset.name}
+                          {pText.name}
                         </span>
                       </button>
                     );
@@ -1236,13 +1248,13 @@ export const HostView: React.FC<HostViewProps> = ({
               className="loteria-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#2A7B4F] text-[#FBF7EE] hover:bg-[#389462] text-xs font-extrabold uppercase tracking-wide"
             >
               <RotateCcw className="w-4 h-4" />
-              Nueva
+              {t('host.newBtn')}
             </button>
           )}
 
           <div
             role="group"
-            aria-label="Controles de música de fondo"
+            aria-label={t('host.musicGroupAria')}
             aria-disabled={isMusicLockedForTurn}
             onMouseEnter={() => {
               if (!isMusicLockedForTurn) setMusicHovered(true);
@@ -1269,13 +1281,9 @@ export const HostView: React.FC<HostViewProps> = ({
                   toggleBgMusicPaused();
                 }}
                 className="w-full inline-flex items-center justify-between gap-1.5 px-0.5 cursor-pointer disabled:cursor-not-allowed"
-                title={
-                  isMusicLockedForTurn
-                    ? 'Música de fondo pausada durante el turno'
-                    : 'Activar música de fondo'
-                }
+                title={isMusicLockedForTurn ? t('host.musicTurnLocked') : t('host.musicActivate')}
               >
-                <span className="hidden sm:inline truncate">Música</span>
+                <span className="hidden sm:inline truncate">{t('common.music')}</span>
                 <Volume2 className="w-4 h-4 shrink-0" />
               </button>
             ) : (
@@ -1290,15 +1298,18 @@ export const HostView: React.FC<HostViewProps> = ({
                   className="group/pause flex-1 min-w-0 inline-flex items-center justify-between gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                   title={
                     isMusicLockedForTurn
-                      ? 'Música de fondo pausada durante el turno'
-                      : `${currentTrackTitle} · Clic para ${bgMusicPaused ? 'reanudar' : 'pausar'}`
+                      ? t('host.musicTurnLocked')
+                      : t('host.musicTrackAction', {
+                          title: currentTrackTitle,
+                          action: bgMusicPaused ? t('host.actionResume') : t('host.actionPause'),
+                        })
                   }
                   aria-label={
                     isMusicLockedForTurn
-                      ? 'Música de fondo pausada durante el turno'
+                      ? t('host.musicTurnLocked')
                       : bgMusicPaused
-                        ? 'Reanudar música de fondo'
-                        : 'Pausar música de fondo'
+                        ? t('host.musicResume')
+                        : t('host.musicPause')
                   }
                 >
                   {!bgMusicPaused || (musicHovered && !isMusicLockedForTurn) ? (
@@ -1309,7 +1320,7 @@ export const HostView: React.FC<HostViewProps> = ({
                       </span>
                     </span>
                   ) : (
-                    <span className="hidden sm:inline truncate px-0.5">Música</span>
+                    <span className="hidden sm:inline truncate px-0.5">{t('common.music')}</span>
                   )}
 
                   {musicHovered && !isMusicLockedForTurn ? (
@@ -1350,8 +1361,8 @@ export const HostView: React.FC<HostViewProps> = ({
                         ? 'bg-[#C82829]/12 text-[#C82829] hover:bg-[#F5B8B8] hover:text-[#7D1415]'
                         : 'bg-white/15 text-[#FBF7EE] hover:bg-[#66CC94] hover:text-[#12291C]'
                     }`}
-                    title="Siguiente pista"
-                    aria-label="Siguiente pista"
+                    title={t('common.nextTrack')}
+                    aria-label={t('common.nextTrack')}
                   >
                     <SkipForward className="w-3.5 h-3.5 fill-current" />
                   </button>
@@ -1371,12 +1382,8 @@ export const HostView: React.FC<HostViewProps> = ({
                 ? 'bg-[#E5A91A] text-[#261A16] hover:bg-[#F3C54D]'
                 : 'bg-[#FBF7EE] text-[#665249] hover:bg-[#F7E3A6] hover:text-[#261A16]'
             }`}
-            title={
-              highQuality
-                ? 'Calidad HD con brillo activada (clic para modo ligero)'
-                : 'Modo ligero activado (clic para activar calidad HD)'
-            }
-            aria-label={highQuality ? 'Desactivar calidad HD' : 'Activar calidad HD'}
+            title={highQuality ? t('host.qualityHdOn') : t('host.qualityHdOff')}
+            aria-label={highQuality ? t('host.qualityDisableAria') : t('host.qualityEnableAria')}
           >
             {highQuality ? <Lightbulb className="w-4 h-4" /> : <LightbulbOff className="w-4 h-4" />}
           </button>
@@ -1389,7 +1396,7 @@ export const HostView: React.FC<HostViewProps> = ({
                 ? 'bg-[#2A7B4F] text-[#FBF7EE] hover:bg-[#389462]'
                 : 'bg-[#FBF7EE] text-[#261A16] hover:bg-[#D4ECDF] hover:text-[#1F5F3D]'
             }`}
-            title="Mostrar/ocultar control de puntos de golpe"
+            title={t('host.toggleStrikeTitle')}
           >
             <Target className="w-4 h-4" />
           </button>
@@ -1402,10 +1409,12 @@ export const HostView: React.FC<HostViewProps> = ({
                 ? 'bg-[#1E6FA8] text-[#FBF7EE] hover:bg-[#338BC7]'
                 : 'bg-[#FBF7EE] text-[#261A16] hover:bg-[#D5E9F7] hover:text-[#1E6FA8]'
             }`}
-            title="Mostrar/ocultar código QR"
+            title={t('host.toggleQrTitle')}
           >
             <QrCode className="w-4 h-4" />
           </button>
+
+          <LanguageToggleButton variant="toolbar" />
 
           <button
             type="button"
@@ -1414,8 +1423,8 @@ export const HostView: React.FC<HostViewProps> = ({
               setHelpOpen(true);
             }}
             className="loteria-btn p-2 rounded-[6px] bg-[#FBF7EE] text-[#1E6FA8] hover:bg-[#D5E9F7]"
-            title="Guía y cómo se juega"
-            aria-label="Guía y cómo se juega"
+            title={t('host.helpTitle')}
+            aria-label={t('host.helpTitle')}
           >
             <HelpCircle className="w-4 h-4" />
           </button>
@@ -1427,8 +1436,8 @@ export const HostView: React.FC<HostViewProps> = ({
               setGalleryOpen(true);
             }}
             className="loteria-btn p-2 rounded-[6px] bg-[#D91E63] text-[#FBF7EE] hover:bg-[#EB4783]"
-            title="Reglas y ajustes"
-            aria-label="Reglas y ajustes"
+            title={t('host.settingsTitle')}
+            aria-label={t('host.settingsTitle')}
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -1440,10 +1449,10 @@ export const HostView: React.FC<HostViewProps> = ({
               setCloseConfirmOpen(true);
             }}
             className="loteria-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] bg-[#FBF7EE] text-[#C82829] hover:bg-[#FCE2E2] text-xs font-extrabold"
-            title="Cerrar sala y borrar la sesión"
+            title={t('host.closeRoomTitle')}
           >
             <LogOut className="w-4 h-4" />
-            <span className="hidden sm:inline">Cerrar sala</span>
+            <span className="hidden sm:inline">{t('host.closeRoom')}</span>
           </button>
         </div>
       </header>
@@ -1511,7 +1520,7 @@ export const HostView: React.FC<HostViewProps> = ({
           onEndTurn={handleEndTurn}
           onSelectPlayer={handleSelectPlayer}
           onRemovePlayer={handleRemovePlayer}
-          onToggleContinuous={(continuous) => handleUpdateConfig({ continuousMode: continuous })}
+          onRequestRestartRound={() => setRestartConfirmOpen(true)}
         />
       )}
 
@@ -1536,15 +1545,15 @@ export const HostView: React.FC<HostViewProps> = ({
               <span className="text-[10px] font-extrabold uppercase tracking-wider leading-tight text-[#1E6FA8] flex items-center gap-1">
                 <span className="font-mono text-[#261A16]">54</span>
                 <Link2 className="w-3 h-3 shrink-0" />
-                La Sala
+                {t('host.qrCardTitle')}
               </span>
               <div className="flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setQrExpanded(true)}
                   className="p-1 rounded hover:bg-[#EFE4CC] text-[#261A16] shrink-0 transition"
-                  title="Agrandar QR"
-                  aria-label="Agrandar QR"
+                  title={t('host.qrExpand')}
+                  aria-label={t('host.qrExpand')}
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                 </button>
@@ -1552,8 +1561,8 @@ export const HostView: React.FC<HostViewProps> = ({
                   type="button"
                   onClick={() => setQrHidden(true)}
                   className="p-1 rounded hover:bg-[#EFE4CC] text-[#261A16] shrink-0 transition"
-                  title="Ocultar código QR"
-                  aria-label="Ocultar código QR"
+                  title={t('host.qrHide')}
+                  aria-label={t('host.qrHide')}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1564,7 +1573,7 @@ export const HostView: React.FC<HostViewProps> = ({
               <div className="bg-white rounded-[4px] border-[1.5px] border-[#261A16] p-1.5">
                 <img
                   src={qrDataUrl}
-                  alt="Código QR para conectar celular"
+                  alt={t('host.qrAlt')}
                   className="w-full h-auto"
                 />
               </div>
@@ -1572,13 +1581,13 @@ export const HostView: React.FC<HostViewProps> = ({
 
             <div className="kermes-perf pt-1.5 text-center">
               <div className="text-[9px] font-extrabold uppercase tracking-[0.14em] text-[#665249]">
-                Boleto · PIN de sala
+                {t('host.qrPinLabel')}
               </div>
               <div className="text-xl font-bold font-mono tracking-[0.14em] text-[#261A16]">
                 {formattedPin}
               </div>
               <div className="text-[10px] font-medium text-[#665249]">
-                Presencial o remoto
+                {t('host.qrSub')}
               </div>
             </div>
 
@@ -1596,7 +1605,7 @@ export const HostView: React.FC<HostViewProps> = ({
                 }`}
               >
                 {linkCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                {linkCopied ? '¡Copiado!' : 'Copiar link'}
+                {linkCopied ? t('common.copied') : t('common.copyLink')}
               </button>
               {canNativeShare && (
                 <button
@@ -1606,8 +1615,8 @@ export const HostView: React.FC<HostViewProps> = ({
                     void handleShareLink();
                   }}
                   className="loteria-btn p-1.5 rounded-[4px] bg-[#E5A91A] text-[#261A16]"
-                  title="Compartir link"
-                  aria-label="Compartir link"
+                  title={t('host.shareTitle')}
+                  aria-label={t('host.shareTitle')}
                 >
                   <Share2 className="w-3.5 h-3.5" />
                 </button>
@@ -1621,10 +1630,10 @@ export const HostView: React.FC<HostViewProps> = ({
                 openHostRemoteQr();
               }}
               className="loteria-btn w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wide"
-              title="Generar QR privado para controlar la sala desde tu celular"
+              title={t('host.remoteQrBtnTitle')}
             >
               <Smartphone className="w-3 h-3 text-[#D91E63]" />
-              Control anfitrión (celular)
+              {t('host.remoteQrBtn')}
             </button>
           </div>
             </aside>
@@ -1648,7 +1657,7 @@ export const HostView: React.FC<HostViewProps> = ({
               </span>
               <div className="flex items-center justify-between gap-2 pl-6">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-[#1E6FA8] text-left leading-snug">
-                  Escanea o comparte el link
+                  {t('host.qrModalTitle')}
                 </span>
                 <button
                   type="button"
@@ -1660,12 +1669,12 @@ export const HostView: React.FC<HostViewProps> = ({
               </div>
               {qrDataUrl && (
                 <div className="bg-white rounded-[6px] border-2 border-[#261A16] p-3">
-                  <img src={qrDataUrl} alt="QR grande de sala" className="w-full h-auto" />
+                  <img src={qrDataUrl} alt={t('host.qrBigAlt')} className="w-full h-auto" />
                 </div>
               )}
               <div className="kermes-perf pt-3">
                 <div className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#665249]">
-                  PIN de sala
+                  {t('host.qrPinShort')}
                 </div>
                 <div className="text-4xl font-bold font-mono tracking-[0.16em] text-[#261A16] mt-0.5">
                   {formattedPin}
@@ -1674,7 +1683,7 @@ export const HostView: React.FC<HostViewProps> = ({
                   {joinUrl}
                 </div>
                 <div className="text-[11px] font-semibold text-[#665249] mt-1">
-                  Comparte el enlace en remoto o escanea presencial desde el celular
+                  {t('host.qrModalSub')}
                 </div>
               </div>
               <div className="flex items-center justify-center gap-2">
@@ -1688,7 +1697,7 @@ export const HostView: React.FC<HostViewProps> = ({
                   }`}
                 >
                   {linkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {linkCopied ? '¡Copiado!' : 'Copiar link'}
+                  {linkCopied ? t('common.copied') : t('common.copyLink')}
                 </button>
                 {canNativeShare && (
                   <button
@@ -1697,7 +1706,7 @@ export const HostView: React.FC<HostViewProps> = ({
                     className="loteria-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-xs font-extrabold uppercase"
                   >
                     <Share2 className="w-3.5 h-3.5" />
-                    Compartir
+                    {t('common.share')}
                   </button>
                 )}
                 <button
@@ -1706,7 +1715,7 @@ export const HostView: React.FC<HostViewProps> = ({
                   className="loteria-btn inline-flex items-center gap-1 px-3 py-2 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-xs font-extrabold uppercase"
                 >
                   <Minimize2 className="w-3.5 h-3.5" />
-                  Cerrar
+                  {t('common.close')}
                 </button>
               </div>
             </div>
@@ -1729,31 +1738,32 @@ export const HostView: React.FC<HostViewProps> = ({
                 <div className="text-left">
                   <span className="kermes-stamp inline-flex items-center gap-1 px-2 py-0.5 bg-[#D91E63] text-[#FBF7EE] text-[9px] font-extrabold uppercase tracking-wider mb-1">
                     <Smartphone className="w-3 h-3" />
-                    Solo anfitrión
+                    {t('host.remoteModalBadge')}
                   </span>
                   <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
-                    Control remoto en celular
+                    {t('host.remoteModalTitle')}
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setRemoteQrOpen(false)}
                   className="p-1.5 rounded-[4px] bg-[#EFE4CC] hover:bg-[#E5A91A] border border-[#261A16] text-[#261A16] shrink-0 transition"
-                  aria-label="Cerrar QR de anfitrión"
+                  aria-label={t('host.remoteModalCloseAria')}
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <p className="text-[11px] text-[#665249] leading-relaxed text-left">
-                Escanea este QR <strong className="text-[#261A16]">privado (un solo uso)</strong>{' '}
-                para controlar la fila, piñata, música y ajustes desde tu celular, e incluso
-                registrarte como jugador. <strong className="text-[#C82829]">No lo compartas con los invitados.</strong>
+                {t('host.remoteModalDesc1')}{' '}
+                <strong className="text-[#261A16]">{t('host.remoteModalDescStrong')}</strong>{' '}
+                {t('host.remoteModalDesc2')}{' '}
+                <strong className="text-[#C82829]">{t('host.remoteModalWarn')}</strong>
               </p>
 
               {remoteQrLoading ? (
                 <div className="h-56 rounded-[6px] border-2 border-dashed border-[#261A16]/35 bg-[#F6ECD6] flex items-center justify-center text-xs font-bold text-[#665249]">
-                  Generando QR privado...
+                  {t('host.remoteQrLoading')}
                 </div>
               ) : remoteQrError ? (
                 <div className="rounded-[6px] border-2 border-[#C82829] bg-[#C82829]/12 p-4 text-xs font-bold text-[#9B1C1C]">
@@ -1763,7 +1773,7 @@ export const HostView: React.FC<HostViewProps> = ({
                 <div className="bg-white rounded-[6px] border-2 border-[#261A16] p-3">
                   <img
                     src={remoteQrDataUrl}
-                    alt="QR privado de control remoto del anfitrión"
+                    alt={t('host.remoteQrAlt')}
                     className="w-full h-auto"
                   />
                 </div>
@@ -1776,14 +1786,14 @@ export const HostView: React.FC<HostViewProps> = ({
                   disabled={remoteQrLoading}
                   className="loteria-btn flex-1 py-2 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-xs font-extrabold uppercase disabled:opacity-50"
                 >
-                  Generar nuevo QR
+                  {t('host.remoteQrRegen')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setRemoteQrOpen(false)}
                   className="loteria-btn px-4 py-2 rounded-[4px] bg-[#D91E63] text-[#FBF7EE] text-xs font-extrabold uppercase"
                 >
-                  Listo
+                  {t('common.done')}
                 </button>
               </div>
             </div>
@@ -1807,14 +1817,14 @@ export const HostView: React.FC<HostViewProps> = ({
               </div>
               <div className="space-y-1.5">
                 <h2 className="font-display text-2xl font-black text-[#261A16]">
-                  ¿Cerrar la sala?
+                  {t('host.closeModalTitle')}
                 </h2>
                 <p className="text-xs text-[#665249] leading-relaxed">
-                  Se desconectarán todos los jugadores y se borrará por completo la sesión{' '}
+                  {t('host.closeModalBodyBefore')}{' '}
                   <strong className="font-mono text-[#261A16] bg-[#E5A91A]/40 px-1 rounded">
                     {formattedPin}
                   </strong>
-                  . No se guarda ningún registro.
+                  {t('host.closeModalBodyAfter')}
                 </p>
               </div>
               <div className="flex gap-2.5 pt-1">
@@ -1824,7 +1834,7 @@ export const HostView: React.FC<HostViewProps> = ({
                   onClick={() => setCloseConfirmOpen(false)}
                   className="loteria-btn flex-1 py-2.5 rounded-[4px] bg-[#F6ECD6] text-[#261A16] text-xs font-extrabold uppercase disabled:opacity-50"
                 >
-                  Cancelar
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -1832,7 +1842,7 @@ export const HostView: React.FC<HostViewProps> = ({
                   onClick={handleConfirmCloseRoom}
                   className="loteria-btn flex-1 py-2.5 rounded-[4px] bg-[#C82829] text-[#FBF7EE] text-xs font-extrabold uppercase disabled:opacity-50"
                 >
-                  {closingRoom ? 'Cerrando...' : 'Cerrar y borrar'}
+                  {closingRoom ? t('host.closing') : t('host.closeConfirm')}
                 </button>
               </div>
             </div>
@@ -1878,6 +1888,17 @@ export const HostView: React.FC<HostViewProps> = ({
 
       {/* Floating Help Guide Modal (Host) */}
       {helpOpen && <HelpGuideModal audience="host" onClose={() => setHelpOpen(false)} />}
+
+      {/* Restart Round Confirmation Modal (Host) */}
+      {restartConfirmOpen && roomState && (
+        <RestartRoundConfirmModal
+          onCancel={() => setRestartConfirmOpen(false)}
+          onConfirm={() => {
+            setRestartConfirmOpen(false);
+            handleRestart();
+          }}
+        />
+      )}
     </div>
   );
 };

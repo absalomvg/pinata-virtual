@@ -43,9 +43,12 @@ import {
 } from '../../../shared/types';
 import { LoteriaStickArt, PapelPicadoBanner } from '../components/FestiveDecor';
 import { HelpGuideModal } from '../components/HelpGuideModal';
+import { LanguageToggleButton } from '../components/LanguageToggleButton';
+import { RestartRoundConfirmModal } from '../components/RestartRoundConfirmModal';
 import { BG_PLAYLIST_TRACKS } from '../engine/HostAudio';
 import { PINATA_PRESETS } from '../host/pinataPresets';
 import { extractYouTubeVideoId } from '../host/YouTubeSongPlayer';
+import { useI18n, type TranslationKey } from '../i18n';
 import type { SensorSensitivity, SensorStatus } from './sensorEngine';
 
 interface HostRemoteViewProps {
@@ -98,10 +101,10 @@ interface HostRemoteViewProps {
   onExitRemote: () => void;
 }
 
-const SOUND_OPTIONS: Array<{ id: FeedbackSound; label: string; emoji: string }> = [
-  { id: 'boxing_bell', label: 'Campana', emoji: '🔔' },
-  { id: 'party_horn', label: 'Corneta', emoji: '🎺' },
-  { id: 'cowbell', label: 'Cencerro', emoji: '🥁' },
+const SOUND_OPTIONS: Array<{ id: FeedbackSound; labelKey: TranslationKey; emoji: string }> = [
+  { id: 'boxing_bell', labelKey: 'sound.bell', emoji: '🔔' },
+  { id: 'party_horn', labelKey: 'sound.horn', emoji: '🎺' },
+  { id: 'cowbell', labelKey: 'sound.cowbell', emoji: '🥁' },
 ];
 
 export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
@@ -151,8 +154,10 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
   onShuffleStrikeZones,
   onExitRemote,
 }) => {
+  const { t, getPresetText } = useI18n();
   const [activeTab, setActiveTab] = useState<'turns' | 'stick' | 'pinata' | 'settings'>('turns');
   const [helpOpen, setHelpOpen] = useState(false);
+  const [restartConfirmOpen, setRestartConfirmOpen] = useState(false);
   const selectedPresetBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -175,6 +180,12 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
   const isBroken = roomState.phase === 'broken';
   const isIntroRunning = roomState.roundIntroEndsAt !== null;
   const isOutroRunning = roomState.turnSongOutro;
+  const canRestartRound =
+    !isBroken &&
+    (roomState.roundStarted ||
+      isIntroRunning ||
+      roomState.totalHitsReceived > 0 ||
+      roomState.damageStage > 0);
   const isMusicLockedForTurn =
     isIntroRunning ||
     isOutroRunning ||
@@ -204,7 +215,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
   const handleSaveYoutube = () => {
     const id = extractYouTubeVideoId(ytDraft);
     if (!id) {
-      setYtError('Pega un link o ID válido de YouTube.');
+      setYtError(t('remote.ytInvalid'));
       return;
     }
     setYtError(null);
@@ -227,7 +238,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
         <div className="flex items-center justify-between gap-2 max-w-md mx-auto">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="kermes-stamp px-2 py-0.5 bg-[#D91E63] text-[#FBF7EE] text-[9px] font-extrabold uppercase tracking-wider shrink-0">
-              Anfitrión
+              {t('common.host')}
             </span>
             <span className="font-mono text-xs font-bold bg-[#E5A91A] border-[1.5px] border-[#261A16] px-1.5 py-0.5 rounded-[3px] shrink-0">
               {formatRoomCode(roomState.code)}
@@ -240,12 +251,13 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <LanguageToggleButton variant="compact" />
             <button
               type="button"
               onClick={() => setHelpOpen(true)}
               className="p-1.5 rounded-[4px] bg-[#FBF7EE] border-[1.5px] border-[#261A16] text-[#1E6FA8]"
-              title="Guía y cómo se juega"
-              aria-label="Guía y cómo se juega"
+              title={t('host.helpTitle')}
+              aria-label={t('host.helpTitle')}
             >
               <HelpCircle className="w-3.5 h-3.5" />
             </button>
@@ -255,7 +267,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#FBF7EE] border-[1.5px] border-[#261A16] text-[10px] font-extrabold text-[#C82829] uppercase"
             >
               <LogOut className="w-3 h-3" />
-              Salir
+              {t('common.exit')}
             </button>
           </div>
         </div>
@@ -272,23 +284,23 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               disabled={isMusicLockedForTurn}
               onClick={() => onMusicControl('toggle_pause')}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#2A7B4F] text-[#FBF7EE] text-[10px] font-extrabold uppercase border border-[#FBF7EE]/25 disabled:opacity-45 disabled:cursor-not-allowed"
-              aria-label={musicState.paused ? 'Reanudar música' : 'Pausar música'}
-              title={isMusicLockedForTurn ? 'Pausada durante el turno' : undefined}
+              aria-label={musicState.paused ? t('remote.playAria') : t('remote.pauseAria')}
+              title={isMusicLockedForTurn ? t('gallery.bgMusicPausedTurn') : undefined}
             >
               {musicState.paused || !musicState.unlocked ? (
                 <Play className="w-3 h-3 fill-current" />
               ) : (
                 <Pause className="w-3 h-3 fill-current" />
               )}
-              {musicState.paused || !musicState.unlocked ? 'Play' : 'Pausa'}
+              {musicState.paused || !musicState.unlocked ? t('common.play') : t('common.pause')}
             </button>
             <button
               type="button"
               disabled={isMusicLockedForTurn}
               onClick={() => onMusicControl('next_track')}
               className="p-1.5 rounded-[4px] bg-[#E5A91A] text-[#261A16] border border-[#261A16] disabled:opacity-45 disabled:cursor-not-allowed"
-              aria-label="Siguiente pista"
-              title={isMusicLockedForTurn ? 'Pausada durante el turno' : 'Siguiente pista'}
+              aria-label={t('common.nextTrack')}
+              title={isMusicLockedForTurn ? t('gallery.bgMusicPausedTurn') : t('common.nextTrack')}
             >
               <SkipForward className="w-3.5 h-3.5 fill-current" />
             </button>
@@ -305,39 +317,35 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               <div className="flex items-center justify-between gap-2 border-b-[1.5px] border-[#261A16] pb-2">
                 <div className="flex items-center gap-1.5 font-display text-base font-black text-[#261A16]">
                   <Users className="w-4 h-4 text-[#2A7B4F]" />
-                  <span>La Fila ({connectedPlayers.length})</span>
+                  <span>{t('queue.title', { count: connectedPlayers.length })}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onUpdateConfig({ continuousMode: !roomState.config.continuousMode })}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[4px] text-[10px] font-extrabold uppercase border-[1.5px] border-[#261A16] ${
-                    roomState.config.continuousMode
-                      ? 'bg-[#1E6FA8] text-[#FBF7EE]'
-                      : 'bg-[#F6ECD6] text-[#261A16]'
-                  }`}
-                >
-                  {roomState.config.continuousMode ? (
-                    <>
-                      <InfinityIcon className="w-3 h-3" />
-                      Libre
-                    </>
-                  ) : (
-                    <>
-                      <Music2 className="w-3 h-3" />
-                      Canción
-                    </>
+                <div className="flex items-center gap-1.5">
+                  {canRestartRound && (
+                    <button
+                      type="button"
+                      onClick={() => setRestartConfirmOpen(true)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] text-[10px] font-extrabold uppercase border-[1.5px] border-[#261A16] bg-[#F6ECD6] text-[#C82829]"
+                      title={t('common.restart')}
+                      aria-label={t('common.restart')}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {t('common.restart')}
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
 
               {isBroken ? (
                 <div className="text-center space-y-3 py-4">
                   <div className="text-4xl">🎉</div>
                   <h2 className="font-display text-2xl font-black text-[#261A16]">
-                    ¡Piñata rota!
+                    {t('queue.brokenTitle')}
                   </h2>
                   <p className="text-xs text-[#665249]">
-                    Ganó <strong className="text-[#261A16]">{roomState.stats.breakerName || 'Jugador'}</strong>
+                    {t('queue.wonLabel')}{' '}
+                    <strong className="text-[#261A16]">
+                      {roomState.stats.breakerName || t('common.player')}
+                    </strong>
                   </p>
                   <button
                     type="button"
@@ -345,7 +353,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                     className="loteria-btn w-full inline-flex items-center justify-center gap-2 py-3 rounded-[4px] bg-[#2A7B4F] text-[#FBF7EE] text-sm font-extrabold uppercase tracking-wider"
                   >
                     <RotateCcw className="w-4 h-4" />
-                    Nueva piñata
+                    {t('queue.newPinata')}
                   </button>
                 </div>
               ) : (
@@ -353,12 +361,14 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                   {isIntroRunning && introCountdownSec !== null && (
                     <div className="rounded-[6px] bg-[#E5A91A]/25 border-2 border-[#261A16] p-3 text-center space-y-1">
                       <div className="font-display text-lg font-black text-[#261A16]">
-                        ¡Listos! Vamos a comenzar!
+                        {t('intro.title')}
                       </div>
                       <div className="font-mono text-sm font-bold text-[#C82829]">
                         {introCountdownSec <= ROUND_INTRO_COUNTDOWN_SEC
-                          ? `Iniciando en ${introCountdownSec <= 0.35 ? 0 : Math.ceil(introCountdownSec)}...`
-                          : 'Reproduciendo intro...'}
+                          ? t('intro.startingIn', {
+                              sec: introCountdownSec <= 0.35 ? 0 : Math.ceil(introCountdownSec),
+                            })
+                          : t('intro.playingIntro')}
                       </div>
                     </div>
                   )}
@@ -366,7 +376,9 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                   {roomState.turnActive && activePlayer && roomState.turnEndsAt !== null && (
                     <div className="space-y-1.5 rounded-[5px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] p-2.5">
                       <div className="flex items-center justify-between text-xs font-extrabold">
-                        <span className="truncate">Turno de {activePlayer.name}</span>
+                        <span className="truncate">
+                          {t('queue.turnOf')} {activePlayer.name}
+                        </span>
                         <span className="font-mono text-[#C82829]">{secondsRemaining ?? 0}s</span>
                       </div>
                       <div className="w-full h-2.5 rounded-[3px] bg-white overflow-hidden border-[1.5px] border-[#261A16]">
@@ -380,7 +392,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
 
                   {isOutroRunning && (
                     <div className="rounded-[5px] bg-[#E5A91A]/30 border-[1.5px] border-[#261A16] px-3 py-2 text-center text-xs font-extrabold text-[#7A3F00]">
-                      ¡Tiempo! Terminando canción...
+                      {t('queue.timesUpSong')}
                     </div>
                   )}
 
@@ -392,7 +404,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           disabled
                           className="loteria-btn flex-1 py-3 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-xs font-extrabold uppercase opacity-90"
                         >
-                          ¡Iniciando ronda!
+                          {t('queue.startingRound')}
                         </button>
                       ) : !roomState.roundStarted ? (
                         <button
@@ -401,7 +413,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           className="loteria-btn flex-1 inline-flex items-center justify-center gap-2 py-3.5 rounded-[4px] bg-[#2A7B4F] text-[#FBF7EE] text-sm font-extrabold uppercase tracking-wider"
                         >
                           <Play className="w-4 h-4 fill-current" />
-                          Iniciar ronda
+                          {t('queue.startRound')}
                         </button>
                       ) : isOutroRunning ? (
                         <>
@@ -410,13 +422,13 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                             disabled
                             className="loteria-btn flex-1 py-3 rounded-[4px] bg-[#E5A91A]/80 text-[#261A16] text-xs font-extrabold uppercase"
                           >
-                            Terminando pista...
+                            {t('queue.finishingTrack')}
                           </button>
                           <button
                             type="button"
                             onClick={onEndTurn}
                             className="loteria-btn p-3 rounded-[4px] bg-[#F6ECD6] text-[#261A16]"
-                            title="Pasar turno ahora"
+                            title={t('queue.skipNow')}
                           >
                             <FastForward className="w-4 h-4" />
                           </button>
@@ -428,7 +440,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           className="loteria-btn flex-1 inline-flex items-center justify-center gap-2 py-3.5 rounded-[4px] bg-[#C82829] text-[#FBF7EE] text-xs font-extrabold uppercase tracking-wider"
                         >
                           <Play className="w-4 h-4 fill-current" />
-                          Iniciar turno de {activePlayer.name}
+                          {t('queue.startTurnOf', { name: activePlayer.name })}
                         </button>
                       ) : (
                         <button
@@ -437,7 +449,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           className="loteria-btn flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-[4px] bg-[#F6ECD6] text-[#C82829] text-xs font-extrabold uppercase tracking-wide"
                         >
                           <Square className="w-3.5 h-3.5 fill-current" />
-                          Terminar y pasar turno
+                          {t('queue.endTurn')}
                         </button>
                       )}
 
@@ -446,7 +458,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           type="button"
                           onClick={onEndTurn}
                           className="loteria-btn p-3.5 rounded-[4px] bg-[#F6ECD6] text-[#261A16]"
-                          title="Saltar al siguiente"
+                          title={t('queue.skipShort')}
                         >
                           <FastForward className="w-4 h-4" />
                         </button>
@@ -456,13 +468,13 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
 
                   {connectedPlayers.length === 0 ? (
                     <div className="rounded-[5px] bg-[#F6ECD6] border-2 border-dashed border-[#261A16]/35 p-4 text-center text-xs text-[#665249] space-y-2">
-                      <p>Aún no hay jugadores registrados en la fila.</p>
+                      <p>{t('queue.emptyRemote')}</p>
                       <button
                         type="button"
                         onClick={() => setActiveTab('stick')}
                         className="loteria-btn px-3 py-1.5 rounded-[4px] bg-[#1E6FA8] text-[#FBF7EE] text-[11px] font-extrabold uppercase"
                       >
-                        Anotarme en Mi Palo
+                        {t('queue.joinSelfBtn')}
                       </button>
                     </div>
                   ) : (
@@ -496,7 +508,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                               <span className="text-sm font-bold text-[#261A16] truncate">
                                 {p.name}
                                 {p.id === playerId && (
-                                  <span className="text-[10px] font-extrabold text-[#1E6FA8]"> (tú)</span>
+                                  <span className="text-[10px] font-extrabold text-[#1E6FA8]"> {t('common.youTag')}</span>
                                 )}
                               </span>
                               {isSelected && (
@@ -507,7 +519,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                                       : 'bg-[#E5A91A] text-[#261A16]'
                                   }`}
                                 >
-                                  {roomState.turnActive ? 'Ahora' : 'Sigue'}
+                                  {roomState.turnActive ? t('queue.now') : t('queue.next')}
                                 </span>
                               )}
                             </button>
@@ -521,7 +533,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                                 type="button"
                                 onClick={() => onRemovePlayer(p.id)}
                                 className="p-1.5 rounded text-[#665249] hover:text-[#C82829]"
-                                aria-label={`Sacar a ${p.name}`}
+                                aria-label={t('queue.removeAria', { name: p.name })}
                               >
                                 <UserMinus className="w-3.5 h-3.5" />
                               </button>
@@ -537,7 +549,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
           </div>
         )}
 
-        {/* === TAB 2: MI PALO (HOST PLAYING AS PARTICIPANT) === */}
+        {/* === TAB 2: PALO DE PIÑATA (HOST PLAYING AS PARTICIPANT) === */}
         {activeTab === 'stick' && (
           <div className="loteria-card">
             <div className="loteria-card-inner border-[#1E6FA8] p-4 space-y-4">
@@ -545,33 +557,33 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                 <form onSubmit={onJoinAsPlayer} className="space-y-3.5">
                   <div className="text-center space-y-1">
                     <span className="kermes-stamp inline-block px-2.5 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wider">
-                      Jugar como anfitrión
+                      {t('remote.stickTabBadge')}
                     </span>
                     <h2 className="font-display text-2xl font-black text-[#261A16]">
-                      Anotarme en la fila
+                      {t('remote.stickTabTitle')}
                     </h2>
                     <p className="text-xs text-[#665249]">
-                      Conservas el control total de la sala mientras esperas tu turno.
+                      {t('remote.stickTabDesc')}
                     </p>
                   </div>
 
                   <div className="space-y-1">
                     <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#665249]">
-                      Tu Nombre
+                      {t('remote.nameLabel')}
                     </label>
                     <input
                       type="text"
                       maxLength={18}
                       value={playerName}
                       onChange={(e) => onChangePlayerName(e.target.value)}
-                      placeholder="Ej. Absa"
+                      placeholder={t('remote.namePlaceholder')}
                       className="w-full rounded-[4px] bg-white border-2 border-[#261A16] px-3 py-2 text-base font-bold text-[#261A16] focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
                     <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#665249]">
-                      Color de tu ficha
+                      {t('remote.colorLabel')}
                     </label>
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       {STICK_COLORS.map((c) => (
@@ -585,7 +597,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                               ? 'scale-120 ring-2 ring-[#261A16] ring-offset-2 ring-offset-[#FBF7EE]'
                               : 'opacity-75'
                           }`}
-                          aria-label={`Color ${c}`}
+                          aria-label={t('mobile.colorAria', { color: c })}
                         />
                       ))}
                     </div>
@@ -593,7 +605,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
 
                   <div className="space-y-1">
                     <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#665249]">
-                      Sonido en tu celular
+                      {t('remote.soundLabel')}
                     </label>
                     <div className="grid grid-cols-3 gap-1.5">
                       {SOUND_OPTIONS.map((opt) => (
@@ -607,7 +619,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                               : 'bg-[#F6ECD6] border-[#261A16]/25 text-[#665249]'
                           }`}
                         >
-                          {opt.emoji} {opt.label}
+                          {opt.emoji} {t(opt.labelKey)}
                         </button>
                       ))}
                     </div>
@@ -624,7 +636,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                     disabled={joiningAsPlayer}
                     className="loteria-btn w-full py-3 rounded-[4px] bg-[#C82829] text-[#FBF7EE] text-sm font-extrabold uppercase tracking-wider disabled:opacity-50"
                   >
-                    {joiningAsPlayer ? 'Registrando...' : 'Registrarme y activar giroscopio'}
+                    {joiningAsPlayer ? t('remote.joining') : t('remote.joinBtn')}
                   </button>
                 </form>
               ) : (
@@ -644,7 +656,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                         className={`p-1.5 rounded-[4px] border-[1.5px] border-[#261A16] ${
                           soundEnabled ? 'bg-[#F6ECD6]' : 'bg-white opacity-50'
                         }`}
-                        aria-label="Alternar sonido"
+                        aria-label={t('remote.toggleSoundAria')}
                       >
                         {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                       </button>
@@ -654,7 +666,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                         className={`p-1.5 rounded-[4px] border-[1.5px] border-[#261A16] ${
                           vibrateEnabled ? 'bg-[#F6ECD6]' : 'bg-white opacity-50'
                         }`}
-                        aria-label="Alternar vibración"
+                        aria-label={t('remote.toggleVibrateAria')}
                       >
                         <Vibrate className="w-3.5 h-3.5" />
                       </button>
@@ -672,10 +684,10 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                     <>
                       <div className="space-y-1">
                         <span className="kermes-stamp inline-flex items-center gap-1 px-2.5 py-0.5 bg-[#C82829] text-[#FBF7EE] text-[10px] font-extrabold uppercase">
-                          <Zap className="w-3 h-3" /> ¡Es tu turno!
+                          <Zap className="w-3 h-3" /> {t('guest.headlineMyTurn')}
                         </span>
                         <h3 className="font-display text-2xl font-black text-[#261A16]">
-                          ¡Dale, dale, dale!
+                          {t('remote.turnTitle')}
                         </h3>
                       </div>
 
@@ -687,8 +699,8 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                         <LoteriaStickArt className="w-16 h-14" />
                         <div className="loteria-banner text-sm px-3 py-0.5">
                           {showGyroControls && sensorStatus === 'active'
-                            ? 'Agita o desliza'
-                            : 'Toca o desliza'}
+                            ? t('remote.shakeOrSwipe')
+                            : t('remote.tapOrSwipe')}
                         </div>
                         <div className="w-36 h-2 rounded-full bg-white border border-[#261A16] overflow-hidden mt-1">
                           <div
@@ -702,10 +714,10 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                         {lastOutcome && (
                           <span className="mt-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-[3px] border border-[#261A16] bg-[#2A7B4F] text-[#FBF7EE]">
                             {lastOutcome.outcome === 'miss'
-                              ? '¡Esquivó!'
+                              ? t('remote.outcomeMiss')
                               : lastOutcome.outcome === 'critical'
-                                ? `¡Golpazo! ${Math.round(lastOutcome.power * 100)}%`
-                                : `¡Golpe! ${Math.round(lastOutcome.power * 100)}%`}
+                                ? t('remote.outcomeCrit', { power: Math.round(lastOutcome.power * 100) })
+                                : t('remote.outcomeHit', { power: Math.round(lastOutcome.power * 100) })}
                           </span>
                         )}
                       </div>
@@ -716,13 +728,13 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           onClick={onActivateSensors}
                           className="loteria-btn w-full py-2 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-xs font-extrabold uppercase"
                         >
-                          Activar giroscopio
+                          {t('remote.activateGyro')}
                         </button>
                       )}
 
                       {showGyroControls && sensorStatus === 'active' && (
                         <div className="flex items-center justify-between bg-[#F6ECD6] border-[1.5px] border-[#261A16]/30 rounded-[4px] px-2.5 py-1.5 text-[11px]">
-                          <span className="text-[#665249] font-bold">Sensibilidad:</span>
+                          <span className="text-[#665249] font-bold">{t('sens.label')}</span>
                           <div className="flex gap-1">
                             {(['soft', 'normal', 'hard'] as SensorSensitivity[]).map((lvl) => (
                               <button
@@ -735,7 +747,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                                     : 'bg-white border-[#261A16]/25 text-[#261A16]'
                                 }`}
                               >
-                                {lvl === 'soft' ? 'Suave' : lvl === 'normal' ? 'Normal' : 'Fuerte'}
+                                {lvl === 'soft' ? t('sens.soft') : lvl === 'normal' ? t('sens.normal') : t('sens.hard')}
                               </button>
                             ))}
                           </div>
@@ -749,7 +761,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           className="loteria-btn w-full py-2 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-xs font-extrabold uppercase inline-flex items-center justify-center gap-1.5"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
-                          Ceder turno
+                          {t('remote.passTurn')}
                         </button>
                       )}
                     </>
@@ -757,14 +769,16 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                     <div className="py-5 space-y-2">
                       <div className="text-4xl">{isSelectedNext ? '⚡' : '✋'}</div>
                       <h3 className="font-display text-2xl font-black text-[#261A16]">
-                        {isSelectedNext ? '¡Eres el siguiente!' : `Posición #${Math.max(1, queuePosition + 1)}`}
+                        {isSelectedNext
+                          ? t('guest.headlineNext')
+                          : t('remote.position', { pos: Math.max(1, queuePosition + 1) })}
                       </h3>
                       <p className="text-xs text-[#665249]">
                         {isOutroRunning
-                          ? '¡Tiempo! Esperando fin de canción...'
+                          ? t('remote.waitOutro')
                           : isIntroRunning
-                            ? '¡Listos! Vamos a comenzar!'
-                            : 'Puedes controlar la sala en las otras pestañas mientras esperas.'}
+                            ? t('intro.title')
+                            : t('remote.waitDefault')}
                       </p>
                     </div>
                   )}
@@ -774,7 +788,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                     onClick={onLeaveAsPlayer}
                     className="loteria-btn w-full py-2 rounded-[4px] bg-[#F6ECD6] text-[#C82829] text-[11px] font-extrabold uppercase"
                   >
-                    Salir de la fila (mantener control remoto)
+                    {t('remote.leaveQueue')}
                   </button>
                 </div>
               )}
@@ -788,15 +802,16 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
             <div className="loteria-card-inner border-[#D91E63] p-3 space-y-2.5">
               <div className="flex items-center justify-between border-b-[1.5px] border-[#261A16] pb-2">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-[#D91E63]">
-                  Elegir piñata
+                  {t('remote.choosePinata')}
                 </span>
                 <span className="font-mono text-[10px] font-bold text-[#665249]">
-                  {PINATA_PRESETS.length} diseños
+                  {t('common.designsCount', { count: PINATA_PRESETS.length })}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {PINATA_PRESETS.map((preset) => {
                   const selected = roomState.config.presetId === preset.id;
+                  const pText = getPresetText(preset);
                   return (
                     <button
                       key={preset.id}
@@ -827,7 +842,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                         </div>
                       </div>
                       <div className="text-xs font-extrabold leading-tight truncate">
-                        {preset.name}
+                        {pText.name}
                       </div>
                     </button>
                   );
@@ -845,7 +860,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                    Música de fondo
+                    {t('remote.bgMusic')}
                   </label>
                   <button
                     type="button"
@@ -855,7 +870,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                       musicState.paused ? 'bg-[#FBF7EE] text-[#C82829]' : 'bg-[#2A7B4F] text-[#FBF7EE]'
                     }`}
                   >
-                    {musicState.paused ? 'Reanudar' : 'Pausar'}
+                    {musicState.paused ? t('common.resume') : t('common.pause')}
                   </button>
                 </div>
                 <div className="grid grid-cols-1 gap-1.5">
@@ -884,7 +899,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               <div className="kermes-perf pt-3 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                    Puntos de golpe
+                    {t('strike.title')}
                   </label>
                   {roomState.config.strikeZoneMode === 'triple' && !roomState.turnActive && (
                     <button
@@ -893,16 +908,16 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#E5A91A] border-[1.5px] border-[#261A16] text-[10px] font-extrabold uppercase"
                     >
                       <Shuffle className="w-3 h-3" />
-                      Cambiar
+                      {t('strike.shuffleShort')}
                     </button>
                   )}
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: 'classic', label: '🎯 Clásico' },
-                      { id: 'small', label: '🔴 Precisión' },
-                      { id: 'triple', label: '✨ 3 Puntos' },
+                      { id: 'classic', label: `🎯 ${t('strike.classic')}` },
+                      { id: 'small', label: `🔴 ${t('strike.precision')}` },
+                      { id: 'triple', label: `✨ ${t('strike.triple')}` },
                     ] as Array<{ id: StrikeZoneMode; label: string }>
                   ).map((opt) => (
                     <button
@@ -924,15 +939,15 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               {/* Movement */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                  Movimiento de cuerda
+                  {t('gallery.evasionLabel')}
                 </label>
                 <div className="grid grid-cols-4 gap-1">
                   {(
                     [
-                      { id: 'off', label: 'Quieta' },
-                      { id: 'easy', label: 'Suave' },
-                      { id: 'normal', label: 'Fiesta' },
-                      { id: 'hard', label: 'Difícil' },
+                      { id: 'off', label: t('evasion.off') },
+                      { id: 'easy', label: t('evasion.easy') },
+                      { id: 'normal', label: t('evasion.normal') },
+                      { id: 'hard', label: t('evasion.hard') },
                     ] as Array<{ id: EvasionDifficulty; label: string }>
                   ).map((opt) => (
                     <button
@@ -954,14 +969,14 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               {/* Durability */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                  Resistencia
+                  {t('gallery.durabilityLabel')}
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: 'quick', label: 'Rápida' },
-                      { id: 'classic', label: 'Clásica' },
-                      { id: 'epic', label: 'Épica' },
+                      { id: 'quick', label: t('durability.quick') },
+                      { id: 'classic', label: t('durability.classic') },
+                      { id: 'epic', label: t('durability.epic') },
                     ] as Array<{ id: DurabilityPreset; label: string }>
                   ).map((opt) => (
                     <button
@@ -983,13 +998,13 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               {/* Turn mode */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                  Modo de turnos
+                  {t('gallery.turnModeTitle')}
                 </label>
                 <div className="grid grid-cols-2 gap-1.5">
                   {(
                     [
-                      { id: 'queue', label: 'Varios celulares' },
-                      { id: 'pass_phone', label: 'Pasar un celular' },
+                      { id: 'queue', label: t('turnMode.queue') },
+                      { id: 'pass_phone', label: t('turnMode.passPhone') },
                     ] as Array<{ id: TurnMode; label: string }>
                   ).map((opt) => (
                     <button
@@ -1008,10 +1023,42 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                 </div>
               </div>
 
+              {/* Turn rhythm */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
+                  {t('rhythm.label')}
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { continuousMode: false, label: t('rhythm.song'), icon: Music2 },
+                      { continuousMode: true, label: t('rhythm.free'), icon: InfinityIcon },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => onUpdateConfig({ continuousMode: opt.continuousMode })}
+                        className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-[4px] border-[1.5px] text-xs font-extrabold ${
+                          roomState.config.continuousMode === opt.continuousMode
+                            ? 'bg-[#261A16] text-[#FBF7EE] border-[#261A16]'
+                            : 'bg-[#FBF7EE] text-[#261A16] border-[#261A16]/25'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Default sound */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                  Sonido por defecto
+                  {t('remote.defaultSoundLabel')}
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
                   {SOUND_OPTIONS.map((opt) => (
@@ -1025,7 +1072,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                           : 'bg-[#FBF7EE] text-[#261A16] border-[#261A16]/25'
                       }`}
                     >
-                      {opt.emoji} {opt.label}
+                      {opt.emoji} {t(opt.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -1035,7 +1082,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
               <div className="kermes-perf pt-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#665249]">
-                    Canción por turno
+                    {t('remote.turnSongLabel')}
                   </label>
                   {!isDefaultSong && (
                     <button
@@ -1047,13 +1094,13 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                       }}
                       className="text-[10px] font-extrabold text-[#1E6FA8] underline"
                     >
-                      Usar pista local
+                      {t('remote.useLocalTrack')}
                     </button>
                   )}
                 </div>
                 <div className="text-[11px] font-bold text-[#261A16] bg-[#F6ECD6] border border-[#261A16]/25 rounded-[4px] px-2.5 py-1.5">
                   {isDefaultSong
-                    ? '🎵 ¡Dale, dale, dale! (Local · 0:19 turno / 0:24 cierre)'
+                    ? t('remote.localTrackSummary')
                     : `▶️ YouTube: ${roomState.config.turnYoutubeVideoId}`}
                 </div>
                 <div className="flex gap-1.5">
@@ -1064,7 +1111,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                       setYtDraft(e.target.value);
                       if (ytError) setYtError(null);
                     }}
-                    placeholder="Link opcional de YouTube..."
+                    placeholder={t('remote.ytPlaceholder')}
                     className="flex-1 min-w-0 rounded-[4px] bg-white border-[1.5px] border-[#261A16] px-2.5 py-1.5 text-xs"
                   />
                   <button
@@ -1072,7 +1119,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                     onClick={handleSaveYoutube}
                     className="loteria-btn px-3 py-1.5 rounded-[4px] bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase shrink-0"
                   >
-                    Usar
+                    {t('common.use')}
                   </button>
                 </div>
                 {ytError && <p className="text-[11px] font-bold text-[#C82829]">{ytError}</p>}
@@ -1087,10 +1134,10 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
         <div className="max-w-md mx-auto grid grid-cols-4 gap-1">
           {(
             [
-              { id: 'turns', label: 'Turnos', icon: Users },
-              { id: 'stick', label: 'Mi Palo', icon: Smartphone, alert: isMyTurn },
-              { id: 'pinata', label: 'Piñata', icon: Zap },
-              { id: 'settings', label: 'Ajustes', icon: Settings },
+              { id: 'turns', label: t('remote.tabTurns'), icon: Users },
+              { id: 'stick', label: t('remote.tabStick'), icon: Smartphone, alert: isMyTurn },
+              { id: 'pinata', label: t('remote.tabPinata'), icon: Zap },
+              { id: 'settings', label: t('remote.tabSettings'), icon: Settings },
             ] as Array<{ id: 'turns' | 'stick' | 'pinata' | 'settings'; label: string; icon: React.ComponentType<{ className?: string }>; alert?: boolean }>
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1100,7 +1147,7 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[5px] text-[10px] font-extrabold uppercase transition ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-[5px] text-[9px] sm:text-[10px] leading-tight text-center font-extrabold uppercase transition ${
                   selected
                     ? 'bg-[#261A16] text-[#FBF7EE]'
                     : 'text-[#665249] hover:bg-[#EFE4CC]'
@@ -1109,8 +1156,8 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
                 {tab.alert && (
                   <span className="absolute top-1 right-2 w-2.5 h-2.5 rounded-full bg-[#C82829] border border-[#FBF7EE] animate-ping" />
                 )}
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="leading-tight text-center">{tab.label}</span>
               </button>
             );
           })}
@@ -1118,6 +1165,16 @@ export const HostRemoteView: React.FC<HostRemoteViewProps> = ({
       </nav>
 
       {helpOpen && <HelpGuideModal audience="host" onClose={() => setHelpOpen(false)} />}
+
+      {restartConfirmOpen && (
+        <RestartRoundConfirmModal
+          onCancel={() => setRestartConfirmOpen(false)}
+          onConfirm={() => {
+            setRestartConfirmOpen(false);
+            onRestartRound();
+          }}
+        />
+      )}
     </div>
   );
 };

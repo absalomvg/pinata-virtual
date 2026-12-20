@@ -14,6 +14,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { useI18n, type Locale } from '../i18n';
 
 interface HelpGuideModalProps {
   audience: 'host' | 'guest';
@@ -27,204 +28,408 @@ interface GuideStep {
   description: React.ReactNode;
 }
 
-const HOST_STEPS: GuideStep[] = [
-  {
-    icon: QrCode,
-    accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
-    title: 'Invita a todos',
-    description: (
-      <>
-        Comparte el <strong>código QR</strong> o el link de la sala. Funciona igual de bien
-        en reuniones presenciales o por videollamada remota.
-      </>
-    ),
-  },
-  {
-    icon: Music2,
-    accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
-    title: 'Personaliza la piñata y el ambiente',
-    description: (
-      <>
-        Cambia el modelo en <strong>Elige la piñata</strong>, ajusta dificultad y puntos de golpe en{' '}
-        <strong>Ajustes</strong>, y pasa el cursor sobre <strong>Música</strong> para ver la pista
-        actual, pausar o pasar a la siguiente.
-      </>
-    ),
-  },
-  {
-    icon: Play,
-    accent: 'bg-[#C82829] text-[#FBF7EE]',
-    title: 'Inicia la ronda y controla la fila',
-    description: (
-      <>
-        Cuando entre el primer jugador verás <strong>Iniciar ronda</strong>: suena la intro, la
-        cuenta <strong>5 → 0</strong> arranca el 1er turno en automático y se ocultan el QR y los
-        puntos de golpe. Los turnos siguientes solo empiezan al pulsar{' '}
-        <strong>Iniciar turno de…</strong>.
-      </>
-    ),
-  },
-  {
-    icon: Smartphone,
-    accent: 'bg-[#D91E63] text-[#FBF7EE]',
-    title: 'Controla desde tu celular (opcional)',
-    description: (
-      <>
-        En la tarjeta del QR o dentro de <strong>Ajustes</strong> abre{' '}
-        <strong>Control anfitrión (celular)</strong> para generar un QR privado de un solo uso y
-        manejar turnos, piñata, música, ajustes e incluso jugar en la fila.
-      </>
-    ),
-  },
-  {
-    icon: Keyboard,
-    accent: 'bg-[#E5A91A] text-[#261A16]',
-    title: 'Atajo rápido',
-    description: (
-      <>
-        Presiona la barra <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
-        en tu computadora para dar un golpe de prueba <strong>antes de iniciar la ronda</strong>.
-      </>
-    ),
-  },
-];
+const HOST_STEPS: Record<Locale, GuideStep[]> = {
+  es: [
+    {
+      icon: QrCode,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'Invita a todos',
+      description: (
+        <>
+          Comparte el <strong>código QR</strong> o el link de la sala. Funciona igual de bien
+          en reuniones presenciales o por videollamada remota.
+        </>
+      ),
+    },
+    {
+      icon: Music2,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: 'Personaliza la piñata y el ambiente',
+      description: (
+        <>
+          Cambia el modelo en <strong>Elige la piñata</strong>, ajusta dificultad y puntos de golpe en{' '}
+          <strong>Ajustes</strong>, y pasa el cursor sobre <strong>Música</strong> para ver la pista
+          actual, pausar o pasar a la siguiente.
+        </>
+      ),
+    },
+    {
+      icon: Play,
+      accent: 'bg-[#C82829] text-[#FBF7EE]',
+      title: 'Inicia la ronda y controla la fila',
+      description: (
+        <>
+          Cuando entre el primer jugador verás <strong>Iniciar ronda</strong>: suena la intro, la
+          cuenta <strong>5 → 0</strong> arranca el 1er turno en automático y se ocultan el QR y los
+          puntos de golpe. Los turnos siguientes solo empiezan al pulsar{' '}
+          <strong>Iniciar turno de…</strong>.
+        </>
+      ),
+    },
+    {
+      icon: Smartphone,
+      accent: 'bg-[#D91E63] text-[#FBF7EE]',
+      title: 'Controla desde tu celular (opcional)',
+      description: (
+        <>
+          En la tarjeta del QR o dentro de <strong>Ajustes</strong> abre{' '}
+          <strong>Control anfitrión (celular)</strong> para generar un QR privado de un solo uso y
+          manejar turnos, piñata, música, ajustes e incluso jugar en la fila.
+        </>
+      ),
+    },
+    {
+      icon: Keyboard,
+      accent: 'bg-[#E5A91A] text-[#261A16]',
+      title: 'Atajo rápido',
+      description: (
+        <>
+          Presiona la barra <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
+          en tu computadora para dar un golpe de prueba <strong>antes de iniciar la ronda</strong>.
+        </>
+      ),
+    },
+  ],
+  en: [
+    {
+      icon: QrCode,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'Invite everyone',
+      description: (
+        <>
+          Share the <strong>QR code</strong> or room link. It works great for both in-person
+          parties and remote video calls.
+        </>
+      ),
+    },
+    {
+      icon: Music2,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: 'Customize the piñata & vibe',
+      description: (
+        <>
+          Swap designs in <strong>Choose piñata</strong>, tweak difficulty and strike zones in{' '}
+          <strong>Settings</strong>, and hover over <strong>Music</strong> to view the current
+          track, pause, or skip ahead.
+        </>
+      ),
+    },
+    {
+      icon: Play,
+      accent: 'bg-[#C82829] text-[#FBF7EE]',
+      title: 'Start the round & run the line',
+      description: (
+        <>
+          Once the first player joins, click <strong>Start round</strong>: the intro plays, the{' '}
+          <strong>5 → 0</strong> countdown starts Turn 1 automatically, and the QR &amp; strike
+          panel auto-hide. Subsequent turns only begin when you press{' '}
+          <strong>Start …’s turn</strong>.
+        </>
+      ),
+    },
+    {
+      icon: Smartphone,
+      accent: 'bg-[#D91E63] text-[#FBF7EE]',
+      title: 'Control from your phone (optional)',
+      description: (
+        <>
+          From the QR card or inside <strong>Settings</strong>, open{' '}
+          <strong>Host remote (phone)</strong> to generate a private single-use QR and manage
+          turns, piñata, music, settings, and even join the line.
+        </>
+      ),
+    },
+    {
+      icon: Keyboard,
+      accent: 'bg-[#E5A91A] text-[#261A16]',
+      title: 'Quick shortcut',
+      description: (
+        <>
+          Press <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Space</kbd>{' '}
+          on your computer for a test swing <strong>before starting the round</strong>.
+        </>
+      ),
+    },
+  ],
+};
 
-const HOST_HOW_TO_PLAY: GuideStep[] = [
-  {
-    icon: Target,
-    accent: 'bg-[#C82829] text-[#FBF7EE]',
-    title: 'Objetivo',
-    description: (
-      <>
-        Golpea la piñata justo cuando pase por el círculo objetivo (<strong>zona de golpe</strong>)
-        hasta debilitarla y romperla.
-      </>
-    ),
-  },
-  {
-    icon: Timer,
-    accent: 'bg-[#E5A91A] text-[#261A16]',
-    title: 'Tiempo de turno',
-    description: (
-      <>
-        Cada turno dura <strong>19 segundos</strong> de golpeo con <em>“¡Dale, dale, dale!”</em>; al
-        terminar el cierre de la pista (<strong>0:24</strong>) se habilita el siguiente participante.
-      </>
-    ),
-  },
-  {
-    icon: Zap,
-    accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
-    title: 'Cómo golpear',
-    description: (
-      <>
-        Escanea el <strong>código QR</strong> para vincular tu celular como palo de piñata y
-        agítalo, toca o desliza el panel táctil, o presiona{' '}
-        <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
-        desde computadora.
-      </>
-    ),
-  },
-  {
-    icon: Sparkles,
-    accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
-    title: 'Puntos de golpe',
-    description: (
-      <>
-        Elige entre <strong>Clásico</strong> (1 objetivo grande), <strong>Precisión</strong> (1
-        objetivo pequeño) y <strong>3 Puntos</strong> (3 objetivos dinámicos por turno).
-      </>
-    ),
-  },
-];
+const HOST_HOW_TO_PLAY: Record<Locale, GuideStep[]> = {
+  es: [
+    {
+      icon: Target,
+      accent: 'bg-[#C82829] text-[#FBF7EE]',
+      title: 'Objetivo',
+      description: (
+        <>
+          Golpea la piñata justo cuando pase por el círculo objetivo (<strong>zona de golpe</strong>)
+          hasta debilitarla y romperla.
+        </>
+      ),
+    },
+    {
+      icon: Timer,
+      accent: 'bg-[#E5A91A] text-[#261A16]',
+      title: 'Tiempo de turno',
+      description: (
+        <>
+          Cada turno dura <strong>19 segundos</strong> de golpeo con <em>“¡Dale, dale, dale!”</em>; al
+          terminar el cierre de la pista (<strong>0:24</strong>) se habilita el siguiente participante.
+        </>
+      ),
+    },
+    {
+      icon: Zap,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'Cómo golpear',
+      description: (
+        <>
+          Escanea el <strong>código QR</strong> para vincular tu celular como palo de piñata y
+          agítalo, toca o desliza el panel táctil, o presiona{' '}
+          <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
+          desde computadora.
+        </>
+      ),
+    },
+    {
+      icon: Sparkles,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: 'Puntos de golpe',
+      description: (
+        <>
+          Elige entre <strong>Clásico</strong> (1 objetivo grande), <strong>Precisión</strong> (1
+          objetivo pequeño) y <strong>3 Puntos</strong> (3 objetivos dinámicos por turno).
+        </>
+      ),
+    },
+  ],
+  en: [
+    {
+      icon: Target,
+      accent: 'bg-[#C82829] text-[#FBF7EE]',
+      title: 'Goal',
+      description: (
+        <>
+          Swing right when the piñata crosses the target ring (<strong>strike zone</strong>)
+          until you weaken and smash it open.
+        </>
+      ),
+    },
+    {
+      icon: Timer,
+      accent: 'bg-[#E5A91A] text-[#261A16]',
+      title: 'Turn timer',
+      description: (
+        <>
+          Each turn gives <strong>19 seconds</strong> of hitting during <em>“¡Dale, dale, dale!”</em>;
+          after the track outro (<strong>0:24</strong>), the next player is ready to go.
+        </>
+      ),
+    },
+    {
+      icon: Zap,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'How to swing',
+      description: (
+        <>
+          Scan the <strong>QR code</strong> to link your phone as a piñata stick and shake it,
+          tap or swipe the touch pad, or press{' '}
+          <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Space</kbd>{' '}
+          on your computer.
+        </>
+      ),
+    },
+    {
+      icon: Sparkles,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: 'Strike zones',
+      description: (
+        <>
+          Choose between <strong>Classic</strong> (1 large target), <strong>Precision</strong> (1
+          small target), and <strong>3 Targets</strong> (3 dynamic targets per turn).
+        </>
+      ),
+    },
+  ],
+};
 
-const GUEST_HOW_TO_PLAY: GuideStep[] = [
-  {
-    icon: Users,
-    accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
-    title: 'Anota tu turno',
-    description: (
-      <>
-        Entra con el <strong>QR</strong> o <strong>PIN</strong> de la sala, escribe tu nombre y
-        elige el color de tu ficha.
-      </>
-    ),
-  },
-  {
-    icon: Timer,
-    accent: 'bg-[#E5A91A] text-[#261A16]',
-    title: 'Espera tu turno en la fila',
-    description: (
-      <>
-        Verás tu posición en la pantalla. Cuando sea tu momento, tu pantalla y tu celular te
-        avisarán para que estés listo.
-      </>
-    ),
-  },
-  {
-    icon: Target,
-    accent: 'bg-[#C82829] text-[#FBF7EE]',
-    title: 'Golpea al pasar por la zona',
-    description: (
-      <>
-        Sincroniza tus golpes cuando la piñata pase por el círculo objetivo durante los{' '}
-        <strong>19 segundos</strong> de tu turno. ¡Más al centro es <strong>golpazo</strong>!
-      </>
-    ),
-  },
-  {
-    icon: Sparkles,
-    accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
-    title: '¡A romperla!',
-    description: (
-      <>
-        Entre todos van debilitando la piñata hasta que exploten los dulces y celebren al ganador.
-      </>
-    ),
-  },
-];
+const GUEST_HOW_TO_PLAY: Record<Locale, GuideStep[]> = {
+  es: [
+    {
+      icon: Users,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'Anota tu turno',
+      description: (
+        <>
+          Entra con el <strong>QR</strong> o <strong>PIN</strong> de la sala, escribe tu nombre y
+          elige el color de tu ficha.
+        </>
+      ),
+    },
+    {
+      icon: Timer,
+      accent: 'bg-[#E5A91A] text-[#261A16]',
+      title: 'Espera tu turno en la fila',
+      description: (
+        <>
+          Verás tu posición en la pantalla. Cuando sea tu momento, tu pantalla y tu celular te
+          avisarán para que estés listo.
+        </>
+      ),
+    },
+    {
+      icon: Target,
+      accent: 'bg-[#C82829] text-[#FBF7EE]',
+      title: 'Golpea al pasar por la zona',
+      description: (
+        <>
+          Sincroniza tus golpes cuando la piñata pase por el círculo objetivo durante los{' '}
+          <strong>19 segundos</strong> de tu turno. ¡Más al centro es <strong>golpazo</strong>!
+        </>
+      ),
+    },
+    {
+      icon: Sparkles,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: '¡A romperla!',
+      description: (
+        <>
+          Entre todos van debilitando la piñata hasta que exploten los dulces y celebren al ganador.
+        </>
+      ),
+    },
+  ],
+  en: [
+    {
+      icon: Users,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'Join the line',
+      description: (
+        <>
+          Enter with the room <strong>QR</strong> or <strong>PIN</strong>, type your name, and
+          pick your token color.
+        </>
+      ),
+    },
+    {
+      icon: Timer,
+      accent: 'bg-[#E5A91A] text-[#261A16]',
+      title: 'Wait your turn in line',
+      description: (
+        <>
+          You’ll see your spot on screen. When it’s your turn, your screen and phone will alert
+          you so you’re ready to swing.
+        </>
+      ),
+    },
+    {
+      icon: Target,
+      accent: 'bg-[#C82829] text-[#FBF7EE]',
+      title: 'Hit inside the target ring',
+      description: (
+        <>
+          Time your swings as the piñata crosses the target ring during your{' '}
+          <strong>19-second</strong> turn. Dead center scores a <strong>smash!</strong>
+        </>
+      ),
+    },
+    {
+      icon: Sparkles,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: 'Break it open!',
+      description: (
+        <>
+          Everyone works together to weaken the piñata until candy explodes and we celebrate the
+          winner.
+        </>
+      ),
+    },
+  ],
+};
 
-const GUEST_CONTROLS: GuideStep[] = [
-  {
-    icon: Keyboard,
-    accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
-    title: 'Desde computadora',
-    description: (
-      <>
-        Ves la piñata 3D en vivo. En tu turno presiona{' '}
-        <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
-        o el botón rojo para golpear. Arriba puedes silenciar la canción (si ya la escuchas en
-        Meet/Zoom), cambiar tu sonido de golpe o ceder turno.
-      </>
-    ),
-  },
-  {
-    icon: QrCode,
-    accent: 'bg-[#D91E63] text-[#FBF7EE]',
-    title: 'Vincula tu celular (QR personal)',
-    description: (
-      <>
-        En computadora toca el botón <strong>QR</strong> arriba a la derecha y escanéalo con tu
-        teléfono. Así usas el giroscopio como palo de piñata{' '}
-        <strong>sin perder tu lugar en la fila</strong>, y puedes usar celular y{' '}
-        <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
-        a la vez.
-      </>
-    ),
-  },
-  {
-    icon: ShieldCheck,
-    accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
-    title: 'Desde celular',
-    description: (
-      <>
-        Mantén la pantalla encendida y abierta, activa el giroscopio (o desliza/toca el panel),
-        ajusta la sensibilidad (<strong>Suave / Normal / Fuerte</strong>) y sujeta firme tu
-        teléfono al agitarlo.
-      </>
-    ),
-  },
-];
+const GUEST_CONTROLS: Record<Locale, GuideStep[]> = {
+  es: [
+    {
+      icon: Keyboard,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'Desde computadora',
+      description: (
+        <>
+          Ves la piñata 3D en vivo. En tu turno presiona{' '}
+          <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
+          o el botón rojo para golpear. Arriba puedes silenciar la canción (si ya la escuchas en
+          Meet/Zoom), cambiar tu sonido de golpe o ceder turno.
+        </>
+      ),
+    },
+    {
+      icon: QrCode,
+      accent: 'bg-[#D91E63] text-[#FBF7EE]',
+      title: 'Vincula tu celular (QR personal)',
+      description: (
+        <>
+          En computadora toca el botón <strong>QR</strong> arriba a la derecha y escanéalo con tu
+          teléfono. Así usas el giroscopio como palo de piñata{' '}
+          <strong>sin perder tu lugar en la fila</strong>, y puedes usar celular y{' '}
+          <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Espacio</kbd>{' '}
+          a la vez.
+        </>
+      ),
+    },
+    {
+      icon: ShieldCheck,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: 'Desde celular',
+      description: (
+        <>
+          Mantén la pantalla encendida y abierta, activa el giroscopio (o desliza/toca el panel),
+          ajusta la sensibilidad (<strong>Suave / Normal / Fuerte</strong>) y sujeta firme tu
+          teléfono al agitarlo.
+        </>
+      ),
+    },
+  ],
+  en: [
+    {
+      icon: Keyboard,
+      accent: 'bg-[#1E6FA8] text-[#FBF7EE]',
+      title: 'From a computer',
+      description: (
+        <>
+          You watch the live 3D piñata. On your turn press{' '}
+          <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Space</kbd>{' '}
+          or the red button to swing. Up top you can mute the song (if you hear it on Meet/Zoom),
+          change your hit sound, or pass your turn.
+        </>
+      ),
+    },
+    {
+      icon: QrCode,
+      accent: 'bg-[#D91E63] text-[#FBF7EE]',
+      title: 'Pair your phone (personal QR)',
+      description: (
+        <>
+          On a computer, click the <strong>QR</strong> button at the top right and scan it with
+          your phone. Use the gyroscope as a piñata stick{' '}
+          <strong>without losing your spot in line</strong>—phone and{' '}
+          <kbd className="px-1.5 py-0.5 rounded bg-[#EFE4CC] border border-[#261A16]/40 text-[10px] font-mono font-bold">Space</kbd>{' '}
+          both work simultaneously.
+        </>
+      ),
+    },
+    {
+      icon: ShieldCheck,
+      accent: 'bg-[#2A7B4F] text-[#FBF7EE]',
+      title: 'From a phone',
+      description: (
+        <>
+          Keep the screen awake and open, enable the gyroscope (or swipe/tap the pad), adjust
+          sensitivity (<strong>Soft / Normal / Hard</strong>), and hold your phone firmly when
+          swinging.
+        </>
+      ),
+    },
+  ],
+};
 
 const StepList: React.FC<{ steps: GuideStep[]; numbered?: boolean }> = ({
   steps,
@@ -262,6 +467,7 @@ const StepList: React.FC<{ steps: GuideStep[]; numbered?: boolean }> = ({
 );
 
 export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ audience, onClose }) => {
+  const { locale, t } = useI18n();
   const isHost = audience === 'host';
   const [activeTab, setActiveTab] = useState<'primary' | 'secondary'>('primary');
 
@@ -275,10 +481,10 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ audience, onClos
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const primaryLabel = isHost ? 'Guía del anfitrión' : 'Cómo se juega';
-  const secondaryLabel = isHost ? 'Cómo se juega' : 'Controles y celular';
-  const primarySteps = isHost ? HOST_STEPS : GUEST_HOW_TO_PLAY;
-  const secondarySteps = isHost ? HOST_HOW_TO_PLAY : GUEST_CONTROLS;
+  const primaryLabel = isHost ? t('help.tabHost') : t('help.tabHowToPlay');
+  const secondaryLabel = isHost ? t('help.tabHowToPlay') : t('help.tabControls');
+  const primarySteps = isHost ? HOST_STEPS[locale] : GUEST_HOW_TO_PLAY[locale];
+  const secondarySteps = isHost ? HOST_HOW_TO_PLAY[locale] : GUEST_CONTROLS[locale];
 
   return (
     <div
@@ -286,7 +492,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ audience, onClos
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Guía rápida"
+      aria-label={t('help.title')}
     >
       <div
         className="w-full max-w-2xl max-h-[92dvh] loteria-card flex flex-col"
@@ -301,12 +507,10 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ audience, onClos
               </div>
               <div className="min-w-0">
                 <h3 className="font-display text-xl font-black text-[#261A16] leading-tight">
-                  Guía rápida
+                  {t('help.title')}
                 </h3>
                 <p className="text-[11px] text-[#665249]">
-                  {isHost
-                    ? 'Indicaciones para organizar la sala y reglas del juego'
-                    : 'Aprende a jugar y a vincular tu celular'}
+                  {isHost ? t('help.subtitleHost') : t('help.subtitleGuest')}
                 </p>
               </div>
             </div>
@@ -314,8 +518,8 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ audience, onClos
               type="button"
               onClick={onClose}
               className="loteria-btn p-2 rounded-[5px] bg-[#F6ECD6] text-[#261A16] shrink-0"
-              title="Cerrar guía"
-              aria-label="Cerrar guía"
+              title={t('help.closeAria')}
+              aria-label={t('help.closeAria')}
             >
               <X className="w-4 h-4" />
             </button>
@@ -381,7 +585,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ audience, onClos
               onClick={onClose}
               className="loteria-btn px-6 py-2.5 rounded-[4px] bg-[#1E6FA8] text-[#FBF7EE] font-extrabold text-sm uppercase tracking-wider"
             >
-              ¡Entendido!
+              {t('help.gotIt')}
             </button>
           </div>
         </div>

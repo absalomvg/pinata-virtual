@@ -12,6 +12,8 @@ import {
   LoteriaStickArt,
   PapelPicadoBanner,
 } from '../components/FestiveDecor';
+import { LanguageToggleButton } from '../components/LanguageToggleButton';
+import { useI18n } from '../i18n';
 import {
   getMostRecentHostSession,
   removeHostSession,
@@ -36,6 +38,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onJoinRoom,
   onResumeHost,
 }) => {
+  const { t, translateServerError } = useI18n();
   const [pinInput, setPinInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [checkingPin, setCheckingPin] = useState(false);
@@ -95,7 +98,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     e.preventDefault();
     const clean = normalizeRoomCode(pinInput);
     if (clean.length < 4) {
-      setJoinError('Ingresa el PIN de 6 dígitos que comparte el anfitrión.');
+      setJoinError(t('home.pinInvalid'));
       return;
     }
 
@@ -110,7 +113,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         if (ack?.exists && ack.code) {
           onJoinRoom(ack.code);
         } else {
-          setJoinError('No encontramos una sala activa con ese PIN.');
+          setJoinError(t('home.pinNotFound'));
         }
       });
     };
@@ -136,7 +139,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         (ack: CreateRoomAck) => {
           setCreating(false);
           if (!ack?.ok || !ack.state || !ack.roomCode || !ack.hostToken) {
-            setCreateError(ack?.error || 'No se pudo crear la sala. Intenta de nuevo.');
+            setCreateError(ack?.error ? translateServerError(ack.error) : t('home.createError'));
             return;
           }
           saveHostSession(ack.roomCode, ack.hostToken, ack.state.title);
@@ -158,20 +161,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <PapelPicadoBanner variant="wide" />
 
       <div className="max-w-4xl w-full mx-auto flex-1 flex flex-col justify-center gap-6 px-5 sm:px-8 pt-4 pb-8">
+        <div className="flex justify-end -mb-3">
+          <LanguageToggleButton variant="toolbar" />
+        </div>
+
         {/* Hero */}
         <header className="text-center space-y-2.5">
           <div className="kermes-stamp inline-flex items-center gap-1.5 px-3.5 py-1 bg-[#E5A91A] text-[#261A16] text-[11px] font-extrabold uppercase tracking-[0.1em]">
-            Sin login · Salas con PIN
+            {t('home.badge')}
           </div>
           <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-black tracking-tight leading-none text-[#261A16]">
-            Piñata Virtual
+            {t('home.title')}
           </h1>
           <div className="inline-block border-y-2 border-[#261A16]/70 px-4 py-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#C82829]">
-            Juego de Patio · Presencial o Remoto
+            {t('home.subtitle')}
           </div>
           <p className="text-sm sm:text-base text-[#665249] max-w-xl mx-auto pt-1 leading-relaxed">
-            Elige tu carta: abre una sala independiente para tu fiesta o entra con el PIN de 6
-            dígitos. Al cerrar la sala, se borra todo.
+            {t('home.desc')}
           </p>
         </header>
 
@@ -183,15 +189,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <span className="frijol w-3.5 h-3 bg-[#2A7B4F] shrink-0" />
                 <div className="min-w-0 text-sm">
                   <div className="font-extrabold text-[#261A16] truncate">
-                    Tienes una sala abierta ({formatRoomCode(resumeSession.code)})
+                    {t('home.resumeTitle', { code: formatRoomCode(resumeSession.code) })}
                     {resumeSession.title ? ` · ${resumeSession.title}` : ''}
                   </div>
                   <div className="text-xs text-[#665249] flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5" />
-                    {resumeSession.playerCount ?? 0}{' '}
                     {(resumeSession.playerCount ?? 0) === 1
-                      ? 'jugador conectado'
-                      : 'jugadores conectados'}
+                      ? t('home.playerConnectedOne', { count: resumeSession.playerCount ?? 0 })
+                      : t('home.playerConnectedMany', { count: resumeSession.playerCount ?? 0 })}
                   </div>
                 </div>
               </div>
@@ -201,15 +206,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={() => onResumeHost(resumeSession.code)}
                   className="loteria-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#2A7B4F] text-[#FBF7EE] text-xs font-extrabold uppercase tracking-wide"
                 >
-                  Volver a mi sala
+                  {t('home.resumeBtn')}
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setResumeSession(null)}
                   className="p-1.5 rounded-md text-[#665249] hover:bg-[#261A16]/10 transition"
-                  title="Ocultar aviso"
-                  aria-label="Ocultar aviso"
+                  title={t('home.hideNotice')}
+                  aria-label={t('home.hideNotice')}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -230,7 +235,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 01
               </span>
               <span className="absolute top-2.5 right-3 text-[10px] font-extrabold uppercase tracking-wider text-[#C82829]">
-                Anfitrión
+                {t('common.host')}
               </span>
 
               <div className="space-y-3 mt-5">
@@ -238,10 +243,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <LoteriaPinataArt className="w-20 h-[72px]" />
                 </div>
                 <div>
-                  <div className="loteria-banner text-xl py-1 px-2">La Fiesta</div>
+                  <div className="loteria-banner text-xl py-1 px-2">{t('home.hostCardTitle')}</div>
                   <p className="text-xs text-[#665249] text-center mt-2 leading-relaxed">
-                    Abre el escenario 3D y genera un PIN y link único para jugar presencial o
-                    remoto.
+                    {t('home.hostCardDesc')}
                   </p>
                 </div>
               </div>
@@ -249,14 +253,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="space-y-3">
                 <div className="kermes-perf pt-3 space-y-1.5">
                   <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
-                    Nombre del evento (opcional)
+                    {t('home.eventLabel')}
                   </label>
                   <input
                     type="text"
                     maxLength={40}
                     value={eventTitle}
                     onChange={(e) => setEventTitle(e.target.value)}
-                    placeholder="Ej. Posada de amigos, Viernes de equipo..."
+                    placeholder={t('home.eventPlaceholder')}
                     className="w-full rounded-[4px] bg-white border-2 border-[#261A16] px-3 py-2.5 text-sm font-semibold text-[#261A16] placeholder:text-[#665249]/55 focus:outline-none focus:shadow-[3px_3px_0_#C82829] transition"
                   />
                 </div>
@@ -273,7 +277,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   className="loteria-btn w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#C82829] text-[#FBF7EE] disabled:opacity-50"
                 >
                   <PlusCircle className="w-4 h-4" />
-                  {creating ? 'Creando sala...' : 'Crear nueva sala'}
+                  {creating ? t('home.creating') : t('home.createBtn')}
                 </button>
               </div>
             </div>
@@ -289,7 +293,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 02
               </span>
               <span className="absolute top-2.5 right-3 text-[10px] font-extrabold uppercase tracking-wider text-[#1E6FA8]">
-                Invitado
+                {t('common.guest')}
               </span>
 
               <div className="space-y-3 mt-5">
@@ -297,10 +301,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <LoteriaStickArt className="w-20 h-[72px]" />
                 </div>
                 <div>
-                  <div className="loteria-banner text-lg sm:text-xl py-1 px-2">El Palo de Piñata</div>
+                  <div className="loteria-banner text-lg sm:text-xl py-1 px-2">{t('home.guestCardTitle')}</div>
                   <p className="text-xs text-[#665249] text-center mt-2 leading-relaxed">
-                    Escribe el PIN de 6 dígitos o pega el link compartido. Funciona en celular o
-                    computadora.
+                    {t('home.guestCardDesc')}
                   </p>
                 </div>
               </div>
@@ -308,7 +311,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="space-y-3">
                 <div className="kermes-perf pt-3 space-y-1.5">
                   <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
-                    Boleto · PIN de la sala
+                    {t('home.pinLabel')}
                   </label>
                   <input
                     type="text"
@@ -332,7 +335,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   disabled={checkingPin || pinInput.length < 4}
                   className="loteria-btn w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#1E6FA8] text-[#FBF7EE] disabled:opacity-45"
                 >
-                  {checkingPin ? 'Buscando sala...' : 'Entrar a la sala'}
+                  {checkingPin ? t('home.checking') : t('home.joinBtn')}
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -341,9 +344,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <footer className="text-center text-xs font-semibold text-[#665249] pt-1 space-y-1">
-          <div>
-            Sin cuentas ni registros · Cada sala es privada con su PIN y se elimina al cerrarla.
-          </div>
+          <div>{t('home.footer')}</div>
           <div className="text-[11px] font-extrabold tracking-wider uppercase text-[#261A16]/75">
             By Absa &amp; Neon
           </div>

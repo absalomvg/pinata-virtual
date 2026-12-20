@@ -57,32 +57,32 @@ const EVASION_PRESETS: Record<EvasionDifficulty, EvasionParams> = {
     yankDuration: 0,
   },
   easy: {
-    swayAmpX: 0.92,
-    swaySpeed: 1.2,
-    yankChancePerSec: 0.3,
-    yankHeight: 1.9,
-    yankDuration: 0.9,
+    swayAmpX: 1.08,
+    swaySpeed: 1.45,
+    yankChancePerSec: 0.45,
+    yankHeight: 2.05,
+    yankDuration: 0.95,
   },
   normal: {
-    swayAmpX: 1.55,
-    swaySpeed: 1.75,
-    yankChancePerSec: 0.56,
-    yankHeight: 2.35,
-    yankDuration: 1.0,
+    swayAmpX: 1.78,
+    swaySpeed: 2.1,
+    yankChancePerSec: 0.85,
+    yankHeight: 2.45,
+    yankDuration: 1.05,
   },
   hard: {
-    swayAmpX: 2.05,
-    swaySpeed: 2.3,
-    yankChancePerSec: 0.85,
-    yankHeight: 2.55,
-    yankDuration: 1.1,
+    swayAmpX: 2.25,
+    swaySpeed: 2.75,
+    yankChancePerSec: 1.25,
+    yankHeight: 2.65,
+    yankDuration: 1.15,
   },
 };
 
 export class PhysicsRig {
   private difficulty: EvasionDifficulty = 'hard';
   private strikeZoneMode: StrikeZoneMode = 'classic';
-  private strikeZones: StrikeZoneCircle[] = [{ x: 0, y: 0.78, radius: 1.42 }];
+  private strikeZones: StrikeZoneCircle[] = [{ x: 0, y: 0.78, radius: 1.1 }];
   private rng: () => number;
 
   // Pendulum state
@@ -185,15 +185,15 @@ export class PhysicsRig {
 
   private buildStrikeZones(mode: StrikeZoneMode): StrikeZoneCircle[] {
     if (mode === 'classic') {
-      return [{ x: 0, y: 0.78, radius: 1.42 }];
+      return [{ x: 0, y: 0.78, radius: 1.1 }];
     }
     if (mode === 'small') {
-      return [{ x: 0, y: 0.82, radius: 0.78 }];
+      return [{ x: 0, y: 0.82, radius: 0.62 }];
     }
 
     // 'triple': 3 small circles arranged in a rotatable triangle strictly inside the
     // piñata's actual reachable sway trajectory (resting line y = 0.80, lift y = 0.80..1.30)
-    const radius = 0.48;
+    const radius = 0.44;
     const maxAbsX =
       this.difficulty === 'easy'
         ? 0.94
@@ -202,8 +202,8 @@ export class PhysicsRig {
           : this.difficulty === 'hard'
             ? 1.60
             : 1.25;
-    const minY = 0.50;
-    const maxY = 1.22;
+    const minY = 0.54;
+    const maxY = 1.18;
     const minCenterDist = radius * 2 + 0.08;
     const minTriangleArea = 0.32;
     const randRange = (min: number, max: number) => min + this.rng() * (max - min);
@@ -232,7 +232,7 @@ export class PhysicsRig {
       // Variable separation factor between tight and wide triangles within reachable reach
       const sepScale = randRange(0.70, 1.08);
       const rx = Math.min(maxAbsX * 0.94, maxAbsX * sepScale);
-      const ry = randRange(0.32, 0.38);
+      const ry = randRange(0.28, 0.34);
       const centerX = randRange(-0.14, 0.14) * maxAbsX;
       const centerY = randRange(0.84, 0.88);
 
@@ -290,7 +290,7 @@ export class PhysicsRig {
     if (params.yankHeight <= 0) return;
     this.yankTimer = params.yankDuration;
     this.targetLift = params.yankHeight;
-    this.yankCooldown = 1.3 + this.rng() * 1.4;
+    this.yankCooldown = 0.75 + this.rng() * 0.95;
     // Slight sideways tug impulse
     this.velZ += (this.rng() > 0.5 ? 1 : -1) * 1.35;
   }
@@ -311,7 +311,7 @@ export class PhysicsRig {
     this.squashVel += 7.5 * p;
 
     // Brief grace period before rope-puller yanks again
-    this.hitPauseTimer = 0.65;
+    this.hitPauseTimer = 0.35;
     this.yankTimer = 0;
     this.targetLift = 0;
   }
@@ -465,7 +465,24 @@ export class PhysicsRig {
     }
 
     const hit = closestDist <= closestZone.radius;
-    const sweetSpot = hit && closestDist <= closestZone.radius * 0.46;
+    if (hit) {
+      const edgeRatio = Math.min(1, closestDist / Math.max(0.01, closestZone.radius));
+      const dodgeChance =
+        this.difficulty === 'easy'
+          ? 0.12 + edgeRatio * 0.16
+          : this.difficulty === 'normal'
+            ? 0.24 + edgeRatio * 0.22
+            : 0.34 + edgeRatio * 0.26;
+      if (this.rng() < dodgeChance) {
+        this.triggerYank();
+        return {
+          hit: false,
+          sweetSpot: false,
+          distanceFromCenter: Number(closestDist.toFixed(2)),
+        };
+      }
+    }
+    const sweetSpot = hit && closestDist <= closestZone.radius * 0.36;
     return { hit, sweetSpot, distanceFromCenter: Number(closestDist.toFixed(2)) };
   }
 }

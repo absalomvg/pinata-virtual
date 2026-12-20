@@ -3,6 +3,8 @@ import { normalizeRoomCode, type RoomState } from '../../shared/types';
 import { MobileView } from './controller/MobileView';
 import { HomeView } from './home/HomeView';
 import { HostView } from './host/HostView';
+import { getStoredLocale } from './i18n';
+import { TRANSLATIONS } from './i18n/translations';
 
 type AppRoute =
   | { mode: 'home' }
@@ -62,12 +64,13 @@ class AppErrorBoundary extends React.Component<
 
   render() {
     if (this.state.error) {
+      const dict = TRANSLATIONS[getStoredLocale()];
       return (
         <div className="min-h-dvh w-full bg-[#EFE4CC] paper-grain text-[#261A16] flex items-center justify-center p-6">
           <div className="loteria-card max-w-sm w-full">
             <div className="loteria-card-inner border-[#C82829] p-6 text-center space-y-4">
               <div className="text-4xl">🪅</div>
-              <h1 className="font-display text-2xl font-black">Ocurrió un error inesperado</h1>
+              <h1 className="font-display text-2xl font-black">{dict['error.unexpectedTitle']}</h1>
               <p className="text-xs text-[#665249] break-words">
                 {this.state.error.message}
               </p>
@@ -76,7 +79,7 @@ class AppErrorBoundary extends React.Component<
                 onClick={() => window.location.reload()}
                 className="loteria-btn px-6 py-2.5 rounded-md bg-[#C82829] text-[#FBF7EE] font-extrabold text-sm uppercase tracking-wider"
               >
-                Recargar
+                {dict['error.reload']}
               </button>
             </div>
           </div>

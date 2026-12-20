@@ -824,9 +824,9 @@ export class RoomManager {
     let damage = 0;
 
     if (evaluation.hit) {
-      const baseDamage = 0.65 + power * 0.85;
-      const critical = evaluation.sweetSpot || power >= 0.86;
-      damage = Number((critical ? baseDamage * 1.32 : baseDamage).toFixed(2));
+      const baseDamage = 0.42 + power * 0.52;
+      const critical = evaluation.sweetSpot || power >= 0.92;
+      damage = Number((critical ? baseDamage * 1.24 : baseDamage).toFixed(2));
       room.currentHp = Math.max(0, Number((room.currentHp - damage).toFixed(2)));
       room.totalHitsReceived += 1;
       room.stats.totalHits += 1;

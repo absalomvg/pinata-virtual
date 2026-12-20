@@ -38,6 +38,8 @@ import {
 import { getSocket } from '../lib/socket';
 import { LoteriaStickArt, PapelPicadoBanner } from '../components/FestiveDecor';
 import { HelpGuideModal } from '../components/HelpGuideModal';
+import { LanguageToggleButton } from '../components/LanguageToggleButton';
+import { useI18n, type TranslationKey } from '../i18n';
 import { DesktopGuestStage } from './DesktopGuestStage';
 import { HostRemoteView } from './HostRemoteView';
 import { MobileFeedbackEngine } from './hapticAudio';
@@ -55,10 +57,10 @@ interface MobileViewProps {
   onNavigateHome?: () => void;
 }
 
-const SOUND_OPTIONS: Array<{ id: FeedbackSound; label: string; emoji: string }> = [
-  { id: 'boxing_bell', label: 'Campana de box', emoji: '🔔' },
-  { id: 'party_horn', label: 'Corneta fiesta', emoji: '🎺' },
-  { id: 'cowbell', label: 'Cencerro', emoji: '🥁' },
+const SOUND_OPTIONS: Array<{ id: FeedbackSound; labelKey: TranslationKey; emoji: string }> = [
+  { id: 'boxing_bell', labelKey: 'sound.bellLong', emoji: '🔔' },
+  { id: 'party_horn', labelKey: 'sound.hornLong', emoji: '🎺' },
+  { id: 'cowbell', labelKey: 'sound.cowbell', emoji: '🥁' },
 ];
 
 export const MobileView: React.FC<MobileViewProps> = ({
@@ -67,6 +69,11 @@ export const MobileView: React.FC<MobileViewProps> = ({
   initialHostRemoteToken = null,
   onNavigateHome,
 }) => {
+  const { t, translateServerError } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const translateServerErrorRef = useRef(translateServerError);
+  translateServerErrorRef.current = translateServerError;
   const isTouchDevice = useMemo(
     () =>
       typeof window !== 'undefined' &&
@@ -386,7 +393,11 @@ export const MobileView: React.FC<MobileViewProps> = ({
               // ignore
             }
             setIsHostRemote(false);
-            setHostRemoteError(ack?.error || 'No se pudo autorizar el control remoto de anfitrión.');
+            setHostRemoteError(
+              ack?.error
+                ? translateServerErrorRef.current(ack.error)
+                : tRef.current('mobile.hostAuthFail'),
+            );
             if (initialHostRemoteToken) {
               window.history.replaceState({}, '', `/join/${cleanCode}`);
             }
@@ -460,7 +471,9 @@ export const MobileView: React.FC<MobileViewProps> = ({
             setPlayerId(null);
             setRoomState(null);
             setJoinError(
-              ack?.error || 'La sala anterior se cerró. Escanea el QR nuevamente para entrar.',
+              ack?.error
+                ? translateServerErrorRef.current(ack.error)
+                : tRef.current('mobile.roomClosedRescan'),
             );
             return;
           }
@@ -516,7 +529,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
         if (!isHostRemoteRef.current) {
           void wakeLockRef.current?.disable();
           setRoomState(null);
-          setJoinError('Saliste de la lista de participantes. Puedes volver a entrar cuando gustes.');
+          setJoinError(tRef.current('mobile.removedNotice'));
         }
       }
     };
@@ -580,7 +593,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
       setRoomState(null);
       setRoomPreview({ exists: false });
       setLastOutcome(null);
-      setJoinError(payload?.reason || 'El anfitrión cerró la sala.');
+      setJoinError(payload?.reason ? translateServerErrorRef.current(payload.reason) : tRef.current('mobile.roomClosedDefault'));
     };
 
     setSocketConnected(socket.connected);
@@ -641,7 +654,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
     if (!activePair) return;
     const cleanCode = normalizeRoomCode(roomCode);
     if (cleanCode.length < 4) {
-      setJoinError('El enlace de vinculación no incluye un PIN válido.');
+      setJoinError(t('mobile.pairNoPin'));
       return;
     }
 
@@ -668,11 +681,11 @@ export const MobileView: React.FC<MobileViewProps> = ({
         if (!ack?.ok || !ack.state || !ack.playerId) {
           void wakeLockRef.current?.disable();
           setJoinError(
-            ack?.error || 'El enlace de vinculación ya expiró o no es válido.',
+            ack?.error ? translateServerError(ack.error) : t('mobile.pairExpired'),
           );
           return;
         }
-        const resolvedName = ack.playerName || name || 'Jugador';
+        const resolvedName = ack.playerName || name || t('common.player');
         const resolvedColor = ack.playerColor || color;
         const resolvedToken = ack.pairToken || activePair.pairToken;
         sessionRef.current = {
@@ -712,7 +725,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
     e.preventDefault();
     const cleanCode = normalizeRoomCode(roomCode);
     if (cleanCode.length < 4) {
-      setJoinError('Ingresa el PIN de 6 dígitos que aparece en pantalla.');
+      setJoinError(t('mobile.joinInvalidPin'));
       return;
     }
 
@@ -727,7 +740,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
     }
     void wakeLockRef.current?.enable();
 
-    const cleanName = name.trim() || `Jugador ${Math.floor(10 + Math.random() * 89)}`;
+    const cleanName = name.trim() || `${t('common.player')} ${Math.floor(10 + Math.random() * 89)}`;
     localStorage.setItem('pinata_player_name', cleanName);
     localStorage.setItem('pinata_player_color', color);
 
@@ -747,7 +760,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
         setJoining(false);
         if (!ack?.ok || !ack.state || !ack.playerId) {
           void wakeLockRef.current?.disable();
-          setJoinError(ack?.error || 'No pudimos conectarte a la sala.');
+          setJoinError(ack?.error ? translateServerError(ack.error) : t('mobile.joinFail'));
           return;
         }
         const resolvedToken = ack.pairToken || '';
@@ -860,7 +873,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
           <div className="loteria-card max-w-sm w-full">
             <div className="loteria-card-inner border-[#D91E63] p-6 text-center space-y-3">
               <div className="text-4xl animate-bounce">🪅</div>
-              <h1 className="font-display text-2xl font-black">Conectando control de anfitrión...</h1>
+              <h1 className="font-display text-2xl font-black">{t('mobile.hostConnecting')}</h1>
               <p className="font-mono text-xs font-bold text-[#665249]">PIN {formatRoomCode(roomCode)}</p>
             </div>
           </div>
@@ -937,8 +950,8 @@ export const MobileView: React.FC<MobileViewProps> = ({
           <div className="loteria-card max-w-sm w-full">
             <div className="loteria-card-inner border-[#C82829] p-6 text-center space-y-4">
               <div className="text-4xl">🔒</div>
-              <h1 className="font-display text-2xl font-black">QR de anfitrión no válido</h1>
-              <p className="text-xs text-[#665249] leading-relaxed">{hostRemoteError}</p>
+              <h1 className="font-display text-2xl font-black">{t('mobile.hostQrInvalid')}</h1>
+              <p className="text-xs text-[#665249] leading-relaxed">{translateServerError(hostRemoteError)}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -947,7 +960,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 }}
                 className="loteria-btn px-5 py-2.5 rounded-[4px] bg-[#C82829] text-[#FBF7EE] text-xs font-extrabold uppercase"
               >
-                Volver al inicio
+                {t('common.backHome')}
               </button>
             </div>
           </div>
@@ -970,14 +983,15 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <span className="kermes-stamp inline-block px-2.5 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wider">
-                    QR Personal · PIN {formatRoomCode(roomCode)}
+                    {t('mobile.pairBadge', { code: formatRoomCode(roomCode) })}
                   </span>
                   <h1 className="font-display text-2xl sm:text-3xl font-black text-[#261A16] leading-tight">
-                    Vincula tu celular a tu turno
+                    {t('mobile.pairTitle')}
                   </h1>
                   <p className="text-xs text-[#665249] leading-relaxed">
-                    Conserva tu lugar en la fila y usa tanto el giroscopio de tu celular como la
-                    barra <strong className="text-[#261A16]">Espacio</strong> de tu computadora.
+                    {t('mobile.pairDescBefore')}{' '}
+                    <strong className="text-[#261A16]">{t('common.spaceKey')}</strong>{' '}
+                    {t('mobile.pairDescAfter')}
                   </p>
                 </div>
 
@@ -1000,7 +1014,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                   onClick={() => void handlePairJoin()}
                   className="loteria-btn w-full py-3.5 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#2A7B4F] text-[#FBF7EE] disabled:opacity-50"
                 >
-                  {joining ? 'Vinculando...' : '📱 Activar giroscopio y vincular mi turno'}
+                  {joining ? t('mobile.pairing') : t('mobile.pairBtn')}
                 </button>
 
                 <button
@@ -1013,7 +1027,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                   }}
                   className="text-xs font-bold text-[#665249] hover:text-[#261A16] underline underline-offset-2 transition"
                 >
-                  Entrar como jugador nuevo
+                  {t('mobile.pairNewPlayer')}
                 </button>
               </div>
             </div>
@@ -1035,32 +1049,36 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#665249] hover:text-[#261A16] transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Volver al inicio
+                {t('common.backHome')}
               </button>
             ) : (
               <span />
             )}
-            <button
-              type="button"
-              onClick={() => setHelpOpen(true)}
-              className="loteria-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-[#FBF7EE] text-[#1E6FA8] text-[11px] font-extrabold"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              ¿Cómo se juega?
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <LanguageToggleButton variant="pill" />
+              <button
+                type="button"
+                onClick={() => setHelpOpen(true)}
+                className="loteria-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-[#FBF7EE] text-[#1E6FA8] text-[11px] font-extrabold"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                {t('mobile.howToPlayBtn')}
+              </button>
+            </div>
           </div>
 
           <div className="text-center space-y-1.5">
             <div className="kermes-stamp inline-flex items-center gap-1.5 px-3 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-[0.1em]">
               <Smartphone className="w-3 h-3" />
-              Controlador · Palo de piñata
+              {t('mobile.badge')}
             </div>
             <h1 className="font-display text-3xl font-black tracking-tight text-[#261A16]">
-              ¡Dale a la Piñata!
+              {t('mobile.title')}
             </h1>
             <p className="text-xs text-[#665249] leading-relaxed">
-              Usa el giroscopio en celular, o toca / presiona{' '}
-              <strong className="text-[#261A16]">Espacio</strong> desde tu computadora.
+              {t('mobile.subtitleBefore')}{' '}
+              <strong className="text-[#261A16]">{t('common.spaceKey')}</strong>{' '}
+              {t('mobile.subtitleAfter')}
             </p>
           </div>
 
@@ -1070,12 +1088,12 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 02
               </span>
               <span className="absolute top-2 right-2.5 text-[9px] font-extrabold uppercase tracking-wider text-[#1E6FA8]">
-                Boleto
+                {t('mobile.ticket')}
               </span>
 
               <div className="space-y-1.5 pt-3">
                 <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
-                  PIN de Sala
+                  {t('mobile.pinLabel')}
                 </label>
                 <input
                   type="text"
@@ -1101,12 +1119,14 @@ export const MobileView: React.FC<MobileViewProps> = ({
                       <>
                         <Users className="w-3.5 h-3.5" />
                         <span>
-                          {roomPreview.title || 'Sala activa'} · {roomPreview.playerCount ?? 0}{' '}
-                          {(roomPreview.playerCount ?? 0) === 1 ? 'conectado' : 'conectados'}
+                          {roomPreview.title || t('mobile.activeRoom')} · {roomPreview.playerCount ?? 0}{' '}
+                          {(roomPreview.playerCount ?? 0) === 1
+                            ? t('mobile.connectedOne')
+                            : t('mobile.connectedMany')}
                         </span>
                       </>
                     ) : (
-                      <span>No encontramos una sala activa con ese PIN.</span>
+                      <span>{t('home.pinNotFound')}</span>
                     )}
                   </div>
                 )}
@@ -1114,21 +1134,21 @@ export const MobileView: React.FC<MobileViewProps> = ({
 
               <div className="kermes-perf pt-3 space-y-1.5">
                 <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
-                  Tu Nombre
+                  {t('remote.nameLabel')}
                 </label>
                 <input
                   type="text"
                   maxLength={18}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Ej. Carlos, Sofi..."
+                  placeholder={t('mobile.namePlaceholder')}
                   className="w-full rounded-[4px] bg-white border-2 border-[#261A16] px-3 py-2.5 text-base font-bold text-[#261A16] placeholder:text-[#665249]/45 focus:outline-none focus:shadow-[3px_3px_0_#C82829]"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
-                  Ficha / Color de tu palo de piñata
+                  {t('mobile.colorLabel')}
                 </label>
                 <div className="flex items-center justify-between gap-2 pt-1">
                   {STICK_COLORS.map((c) => (
@@ -1142,7 +1162,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                           ? 'scale-120 ring-2 ring-[#261A16] ring-offset-2 ring-offset-[#FBF7EE]'
                           : 'opacity-75 hover:opacity-100'
                       }`}
-                      aria-label={`Color ${c}`}
+                      aria-label={t('mobile.colorAria', { color: c })}
                     />
                   ))}
                 </div>
@@ -1150,7 +1170,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
 
               <div className="space-y-1.5">
                 <label className="block text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#665249]">
-                  Sonido de golpe en tu celular
+                  {t('mobile.soundLabel')}
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {SOUND_OPTIONS.map((opt) => (
@@ -1169,7 +1189,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                       }`}
                     >
                       <div className="text-base mb-0.5">{opt.emoji}</div>
-                      {opt.label}
+                      {t(opt.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -1187,10 +1207,10 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 className="loteria-btn w-full py-3.5 px-4 rounded-[4px] font-extrabold text-sm uppercase tracking-wider bg-[#C82829] text-[#FBF7EE] disabled:opacity-50"
               >
                 {joining
-                  ? 'Conectando...'
+                  ? t('mobile.connecting')
                   : isTouchDevice
-                    ? '¡Tomar el palo de piñata y activar giroscopio!'
-                    : '¡Entrar y tomar el palo de piñata!'}
+                    ? t('mobile.joinTouch')
+                    : t('mobile.joinDesktop')}
               </button>
             </div>
           </form>
@@ -1198,8 +1218,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
           <div className="flex items-start gap-2.5 rounded-[6px] bg-[#F6ECD6] border-[1.5px] border-[#261A16]/35 p-3 text-xs text-[#261A16]">
             <ShieldAlert className="w-4 h-4 shrink-0 text-[#C82829] mt-0.5" />
             <span>
-              <strong>Tip de fiesta:</strong> Sujeta firme tu celular con la mano al agitarlo para
-              no lanzarlo a la pantalla.
+              <strong>{t('mobile.tipTitle')}</strong> {t('mobile.tipBody')}
             </span>
           </div>
         </div>
@@ -1219,7 +1238,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
       <DesktopGuestStage
         roomState={roomState}
         playerId={playerId}
-        playerName={name || 'Jugador'}
+        playerName={name || t('common.player')}
         playerColor={color}
         pairUrl={pairUrl}
         myLinkedDevices={myLinkedDevices}
@@ -1284,7 +1303,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 {!socketConnected ? (
                   <WifiOff className="w-3.5 h-3.5 text-[#C82829] animate-pulse shrink-0" />
                 ) : wakeLockActive ? (
-                  <span title="Pantalla encendida activa" className="shrink-0">
+                  <span title={t('mobile.wakeLockTitle')} className="shrink-0">
                     <Sun className="w-3.5 h-3.5 text-[#F08A1A]" />
                   </span>
                 ) : null}
@@ -1299,7 +1318,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                       ? 'bg-[#F6ECD6] text-[#261A16]'
                       : 'bg-white text-[#665249]/55'
                   }`}
-                  aria-label="Alternar sonido"
+                  aria-label={t('remote.toggleSoundAria')}
                 >
                   {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                 </button>
@@ -1311,7 +1330,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                       ? 'bg-[#F6ECD6] text-[#261A16]'
                       : 'bg-white text-[#665249]/55'
                   }`}
-                  aria-label="Alternar vibración"
+                  aria-label={t('remote.toggleVibrateAria')}
                 >
                   <Vibrate className="w-3.5 h-3.5" />
                 </button>
@@ -1321,18 +1340,21 @@ export const MobileView: React.FC<MobileViewProps> = ({
                   className="px-2 py-1.5 rounded-[4px] bg-[#F6ECD6] border-[1.5px] border-[#261A16] text-[10px] font-extrabold flex items-center gap-1"
                 >
                   <Bell className="w-3 h-3 text-[#C82829]" />
-                  {feedbackSound === 'boxing_bell'
-                    ? 'Campana'
-                    : feedbackSound === 'party_horn'
-                      ? 'Corneta'
-                      : 'Cencerro'}
+                  <span className="hidden sm:inline">
+                    {feedbackSound === 'boxing_bell'
+                      ? t('sound.bell')
+                      : feedbackSound === 'party_horn'
+                        ? t('sound.horn')
+                        : t('sound.cowbell')}
+                  </span>
                 </button>
+                <LanguageToggleButton variant="compact" />
                 <button
                   type="button"
                   onClick={() => setHelpOpen(true)}
                   className="p-1.5 rounded-[4px] border-[1.5px] border-[#261A16] bg-[#FBF7EE] text-[#1E6FA8]"
-                  title="Cómo se juega y vinculación con celular"
-                  aria-label="Cómo se juega y vinculación con celular"
+                  title={t('guest.helpTitle')}
+                  aria-label={t('guest.helpTitle')}
                 >
                   <HelpCircle className="w-3.5 h-3.5" />
                 </button>
@@ -1351,24 +1373,24 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 <div className="space-y-3 px-2">
                   <div className="text-5xl animate-bounce">{isWinner ? '🏆' : '🍬'}</div>
                   <div className="inline-block px-4 py-1 bg-[#C82829] text-[#FBF7EE] font-display text-2xl font-black uppercase tracking-wider border-[3px] border-double border-[#FBF7EE] outline-2 outline-[#261A16] -rotate-2">
-                    {isWinner ? '¡Tú ganaste!' : '¡Buenas!'}
+                    {isWinner ? t('mobile.youWon') : t('victory.stamp')}
                   </div>
                   <p className="text-sm text-[#665249]">
-                    Golpe final por{' '}
+                    {t('victory.finalHitShort')}{' '}
                     <strong className="text-[#261A16] bg-[#E5A91A]/45 px-1.5 py-0.5 rounded-[3px]">
                       {roomState.stats.breakerName}
                     </strong>
-                    . Espera en esta pantalla para la siguiente piñata.
+                    {t('mobile.brokenWait')}
                   </p>
                 </div>
               ) : roomState.roundIntroEndsAt !== null ? (
                 <div className="space-y-3.5 max-w-xs w-full">
                   <div className="kermes-stamp inline-flex items-center gap-1.5 px-3 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wider">
                     <Music2 className="w-3.5 h-3.5 animate-bounce" />
-                    ¡Atención!
+                    {t('mobile.introBadge')}
                   </div>
                   <h2 className="font-display text-3xl font-black text-[#261A16] leading-tight">
-                    ¡Listos! Vamos a comenzar!
+                    {t('intro.title')}
                   </h2>
                   {(() => {
                     const rem = Math.max(0, (roomState.roundIntroEndsAt - clockNow) / 1000);
@@ -1384,8 +1406,8 @@ export const MobileView: React.FC<MobileViewProps> = ({
                     ) : (
                       <p className="text-xs font-bold text-[#1F5F3D] bg-[#2A7B4F]/12 border border-[#2A7B4F] rounded-[4px] px-3 py-2">
                         {isSelectedNext
-                          ? '¡Tú abres la ronda! Prepara tu palo de piñata.'
-                          : `Primer turno: ${activePlayerName || 'Jugador'}`}
+                          ? t('mobile.introYouFirst')
+                          : t('mobile.introFirst', { name: activePlayerName || t('common.player') })}
                       </p>
                     );
                   })()}
@@ -1394,10 +1416,10 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 <div className="space-y-3 max-w-xs w-full">
                   <div className="text-4xl animate-pulse">🎵</div>
                   <h2 className="font-display text-2xl font-black text-[#261A16]">
-                    ¡Tiempo! Terminando canción...
+                    {t('queue.timesUpSong')}
                   </h2>
                   <p className="text-xs text-[#665249]">
-                    Esperando a que termine la pista para anunciar el siguiente turno.
+                    {t('mobile.outroDesc')}
                   </p>
                 </div>
               ) : isMyTurn ? (
@@ -1405,15 +1427,15 @@ export const MobileView: React.FC<MobileViewProps> = ({
                   <div className="space-y-1.5">
                     <div className="kermes-stamp inline-flex items-center gap-1 px-3 py-0.5 bg-[#C82829] text-[#FBF7EE] text-[10px] font-extrabold uppercase tracking-wider">
                       <Zap className="w-3 h-3" />
-                      ¡Es tu turno!
+                      {t('guest.headlineMyTurn')}
                     </div>
                     <h2 className="font-display text-3xl font-black tracking-tight text-[#261A16] leading-none">
-                      ¡Dale, dale, dale!
+                      {t('remote.turnTitle')}
                     </h2>
                     <p className="text-xs text-[#665249]">
                       {showGyroControls && sensorStatus === 'active'
-                        ? 'Agita el celular con fuerza hacia la pantalla'
-                        : 'Presiona Espacio o haz clic en el panel para golpear'}
+                        ? t('mobile.myTurnShake')
+                        : t('mobile.myTurnClick')}
                     </p>
                   </div>
 
@@ -1423,7 +1445,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                       <div className="flex items-center justify-between text-[11px] font-extrabold">
                         <span className="inline-flex items-center gap-1 text-[#C82829]">
                           <Music2 className="w-3.5 h-3.5 animate-pulse" />
-                          Mientras suena la canción
+                          {t('mobile.duringSong')}
                         </span>
                         {secondsRemaining !== null && (
                           <span className="font-mono text-[#261A16]">{secondsRemaining}s</span>
@@ -1438,7 +1460,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                     </div>
                   ) : (
                     <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-[#E3EFF5] border-[1.5px] border-[#1E6FA8] text-[#1E6FA8] text-[11px] font-extrabold">
-                      ♾️ Modo libre · ¡Golpea hasta romperla!
+                      {t('mobile.freeModeBadge')}
                     </div>
                   )}
 
@@ -1459,13 +1481,13 @@ export const MobileView: React.FC<MobileViewProps> = ({
                     <LoteriaStickArt className="w-16 h-14" />
                     <div className="loteria-banner text-sm px-3 py-0.5 flex items-center gap-1.5">
                       {showGyroControls && sensorStatus === 'active' ? (
-                        'Agita o desliza'
+                        t('remote.shakeOrSwipe')
                       ) : (
                         <>
                           <kbd className="font-mono text-[11px] bg-[#EFE4CC] border border-[#261A16] rounded px-1.5 py-0.5">
-                            Espacio
+                            {t('common.spaceKey')}
                           </kbd>
-                          <span>o clic</span>
+                          <span>{t('mobile.orClick')}</span>
                         </>
                       )}
                     </div>
@@ -1490,10 +1512,10 @@ export const MobileView: React.FC<MobileViewProps> = ({
                         }`}
                       >
                         {lastOutcome.outcome === 'miss'
-                          ? '¡Esquivó! Intenta de nuevo'
+                          ? t('guest.outcomeMiss')
                           : lastOutcome.outcome === 'critical'
-                            ? `¡Golpazo! (${Math.round(lastOutcome.power * 100)}%)`
-                            : `¡Golpe! (${Math.round(lastOutcome.power * 100)}%)`}
+                            ? t('guest.outcomeCrit', { power: Math.round(lastOutcome.power * 100) })
+                            : t('guest.outcomeHit', { power: Math.round(lastOutcome.power * 100) })}
                       </div>
                     )}
                   </div>
@@ -1503,10 +1525,10 @@ export const MobileView: React.FC<MobileViewProps> = ({
                     <div className="w-full max-w-xs rounded-[5px] bg-[#E5A91A]/25 border-[1.5px] border-[#261A16] px-2.5 py-2 text-[11px] text-[#261A16] flex items-center justify-between gap-2">
                       <span className="font-semibold text-left leading-tight">
                         {sensorStatus === 'insecure'
-                          ? 'Giroscopio requiere HTTPS. Usa el panel o Espacio.'
+                          ? t('mobile.sensorInsecure')
                           : sensorStatus === 'denied'
-                            ? 'Permiso denegado. Usa el panel o Espacio.'
-                            : 'Giroscopio inactivo. Actívalo o toca arriba.'}
+                            ? t('mobile.sensorDenied')
+                            : t('mobile.sensorIdle')}
                       </span>
                       {sensorStatus !== 'insecure' && (
                         <button
@@ -1514,7 +1536,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                           onClick={() => void activateSensors()}
                           className="loteria-btn shrink-0 px-2.5 py-1 rounded-[4px] bg-[#E5A91A] text-[#261A16] font-extrabold text-[10px] uppercase"
                         >
-                          Activar
+                          {t('mobile.activateBtn')}
                         </button>
                       )}
                     </div>
@@ -1527,17 +1549,18 @@ export const MobileView: React.FC<MobileViewProps> = ({
                   </div>
                   <div className="space-y-1">
                     <span className="kermes-stamp inline-block px-2.5 py-0.5 bg-[#E5A91A] text-[#261A16] text-[10px] font-extrabold uppercase tracking-wider">
-                      ¡Eres el siguiente!
+                      {t('guest.headlineNext')}
                     </span>
-                    <h2 className="font-display text-3xl font-black text-[#261A16]">Prepárate</h2>
+                    <h2 className="font-display text-3xl font-black text-[#261A16]">
+                      {t('mobile.nextReadyTitle')}
+                    </h2>
                     <p className="text-xs text-[#665249] leading-relaxed">
-                      Tu palo de piñata se activará automáticamente cuando inicien tu turno y comience la
-                      canción en la pantalla principal.
+                      {t('mobile.nextReadyBody')}
                     </p>
                   </div>
                   <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-[#F6ECD6] border border-[#261A16]/35 text-[11px] font-bold text-[#261A16]">
                     <Music2 className="w-3.5 h-3.5 text-[#C82829]" />
-                    Mantén esta pantalla abierta
+                    {t('mobile.keepOpen')}
                   </div>
                 </div>
               ) : (
@@ -1547,34 +1570,34 @@ export const MobileView: React.FC<MobileViewProps> = ({
                   </div>
                   <div className="space-y-1">
                     <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#1E6FA8]">
-                      En la fila · Posición #{Math.max(1, queuePosition + 1)}
+                      {t('mobile.queuePos', { pos: Math.max(1, queuePosition + 1) })}
                     </p>
                     <h2 className="font-display text-2xl font-black text-[#261A16]">
-                      Espera tu turno
+                      {t('mobile.waitTurnTitle')}
                     </h2>
                     <p className="text-xs text-[#665249] leading-relaxed">
                       {roomState.turnActive ? (
                         <>
-                          Ahora golpea{' '}
+                          {t('mobile.waitActiveBefore')}{' '}
                           <strong className="text-[#261A16]">
-                            {activePlayerName || 'otro jugador'}
+                            {activePlayerName || t('mobile.waitOtherPlayer')}
                           </strong>{' '}
-                          mientras suena la canción.
+                          {t('mobile.waitActiveAfter')}
                         </>
                       ) : (
                         <>
-                          Sigue{' '}
+                          {t('mobile.waitIdleBefore')}{' '}
                           <strong className="text-[#261A16]">
-                            {activePlayerName || 'el primer participante'}
+                            {activePlayerName || t('mobile.waitFirstParticipant')}
                           </strong>
-                          . Tu celular vibrará cuando te toque.
+                          {t('mobile.waitIdleAfter')}
                         </>
                       )}
                     </p>
                   </div>
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-[#F6ECD6] border border-[#261A16]/30 text-[11px] font-bold text-[#261A16]">
                     <Sparkles className="w-3.5 h-3.5 text-[#F08A1A]" />
-                    Golpes en la sala: <strong className="font-mono">{roomState.totalHitsReceived}</strong>
+                    {t('mobile.roomHits')} <strong className="font-mono">{roomState.totalHitsReceived}</strong>
                   </div>
                 </div>
               )}
@@ -1584,7 +1607,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
             <div className="space-y-2 z-10 kermes-perf pt-2.5">
               {isMyTurn && showGyroControls && sensorStatus === 'active' && (
                 <div className="flex items-center justify-between bg-[#F6ECD6] border-[1.5px] border-[#261A16]/30 rounded-[4px] px-2.5 py-1.5 text-[11px]">
-                  <span className="text-[#665249] font-bold">Sensibilidad:</span>
+                  <span className="text-[#665249] font-bold">{t('sens.label')}</span>
                   <div className="flex gap-1">
                     {(['soft', 'normal', 'hard'] as SensorSensitivity[]).map((lvl) => (
                       <button
@@ -1597,7 +1620,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                             : 'bg-white border-[#261A16]/25 text-[#261A16]'
                         }`}
                       >
-                        {lvl === 'soft' ? 'Suave' : lvl === 'normal' ? 'Normal' : 'Fuerte'}
+                        {lvl === 'soft' ? t('sens.soft') : lvl === 'normal' ? t('sens.normal') : t('sens.hard')}
                       </button>
                     ))}
                   </div>
@@ -1612,8 +1635,8 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   {connectedPlayers.length > 1
-                    ? 'Ceder turno al siguiente'
-                    : 'Pasar el teléfono al siguiente'}
+                    ? t('mobile.passTurnNext')
+                    : t('mobile.passPhoneNext')}
                 </button>
               )}
 
@@ -1623,7 +1646,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
                 className="loteria-btn w-full py-2 rounded-[4px] bg-[#F6ECD6] text-[#C82829] text-[11px] font-extrabold uppercase tracking-wide flex items-center justify-center gap-1.5"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                Salir del juego
+                {t('mobile.leaveGame')}
               </button>
             </div>
           </div>
