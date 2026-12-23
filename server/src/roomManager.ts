@@ -5,6 +5,7 @@ import {
   DEFAULT_TURN_SONG_END_SEC,
   DEFAULT_YOUTUBE_VIDEO_ID,
   ROUND_INTRO_DURATION_MS,
+  STICK_COLORS,
   normalizeRoomCode,
   type CheckRoomAck,
   type DurabilityPreset,
@@ -50,6 +51,7 @@ interface RoomInternal {
   config: PinataConfig;
   players: PlayerInternal[];
   activePlayerIndex: number;
+  freePlayTurnNumber: number;
   turnActive: boolean;
   roundStarted: boolean;
   roundIntroEndsAt: number | null;
@@ -146,6 +148,7 @@ export class RoomManager {
       config,
       players: [],
       activePlayerIndex: 0,
+      freePlayTurnNumber: 0,
       turnActive: false,
       roundStarted: false,
       roundIntroEndsAt: null,
@@ -564,12 +567,16 @@ export class RoomManager {
     if (!room.players[room.activePlayerIndex]?.connected) {
       this.selectNextConnectedPlayer(room);
     }
-    if (!room.players[room.activePlayerIndex]?.connected) {
+    const hasPlayer = Boolean(room.players[room.activePlayerIndex]?.connected);
+    if (!hasPlayer && !room.config.freePlayMode) {
       return null;
     }
 
     // Always hang a brand-new intact piñata & clear any pre-round test swings
     this.resetPinataForNewRound(room);
+    if (!hasPlayer && room.config.freePlayMode) {
+      room.freePlayTurnNumber = Math.max(1, room.freePlayTurnNumber);
+    }
     room.phase = 'playing';
     room.turnActive = false;
     room.turnStartedAt = null;
@@ -596,11 +603,12 @@ export class RoomManager {
     if (!room) return null;
     if (room.roundStarted && room.phase === 'broken') return null;
 
-    // Ensure a connected player is selected
+    // Ensure a connected player is selected (or allow timed free-play turn)
     if (!room.players[room.activePlayerIndex]?.connected) {
       this.selectNextConnectedPlayer(room);
     }
-    if (!room.players[room.activePlayerIndex]?.connected) {
+    const hasPlayer = Boolean(room.players[room.activePlayerIndex]?.connected);
+    if (!hasPlayer && !room.config.freePlayMode) {
       return this.toPublicState(room);
     }
 
@@ -610,6 +618,10 @@ export class RoomManager {
       (room.totalHitsReceived > 0 || room.stats.totalSwings > 0 || room.phase === 'broken')
     ) {
       this.resetPinataForNewRound(room);
+    }
+
+    if (!hasPlayer && room.config.freePlayMode && room.freePlayTurnNumber < 1) {
+      room.freePlayTurnNumber = 1;
     }
 
     room.phase = 'playing';
@@ -679,7 +691,12 @@ export class RoomManager {
     room.turnSongOutroEndsAt = null;
     this.stopTurnInternal(room);
     if (options?.advance !== false && room.config.turnMode === 'queue') {
-      this.selectNextConnectedPlayer(room);
+      const hasConnected = room.players.some((p) => p.connected);
+      if (hasConnected) {
+        this.selectNextConnectedPlayer(room);
+      } else if (room.config.freePlayMode && room.roundStarted) {
+        room.freePlayTurnNumber = Math.max(1, room.freePlayTurnNumber) + 1;
+      }
     }
     room.lastActivityAt = Date.now();
     return this.toPublicState(room);
@@ -893,6 +910,130 @@ export class RoomManager {
     return { result, state: this.toPublicState(room) };
   }
 
+  /**
+   * Applies a direct physically-validated collision hit from the Host's webcam/pose
+   * stick (or free-play desktop keyboard fallback). Supports both queued players
+   * and timed free-play turns without registered participants.
+   */
+  applyDirectHostHit(
+    code: string,
+    hit: {
+      power: number;
+      dirX: number;
+      dirY: number;
+      sweetSpot: boolean;
+      source?: 'webcam' | 'keyboard';
+    },
+  ): { result: HitResultPayload; state: RoomState } | null {
+    const room = this.rooms.get(normalizeRoomCode(code));
+    if (!room || room.phase === 'broken') return null;
+
+    const isPreRoundTest =
+      !room.roundStarted &&
+      !room.turnActive &&
+      room.roundIntroEndsAt === null &&
+      !room.turnSongOutro;
+    const isTurnHit =
+      room.turnActive && room.roundIntroEndsAt === null && !room.turnSongOutro;
+
+    if (!isPreRoundTest && !isTurnHit) return null;
+
+    const activePlayer = room.players[room.activePlayerIndex];
+    const hasActivePlayer = Boolean(activePlayer && activePlayer.connected);
+
+    let playerId = 'host-demo';
+    let playerName = 'Anfitrión';
+    let playerColor = '#F24E1E';
+    let statPlayer: PlayerInternal | undefined;
+
+    if (isTurnHit) {
+      if (hasActivePlayer && activePlayer) {
+        playerId = activePlayer.id;
+        playerName = activePlayer.name;
+        playerColor = activePlayer.color;
+        statPlayer = activePlayer;
+      } else if (room.config.freePlayMode) {
+        const turnNum = Math.max(1, room.freePlayTurnNumber || 1);
+        playerId = `free-turn-${turnNum}`;
+        playerName = `Turno ${turnNum}`;
+        playerColor = STICK_COLORS[(turnNum - 1) % STICK_COLORS.length];
+      } else {
+        return null;
+      }
+    }
+
+    if (room.phase === 'lobby') {
+      room.phase = 'playing';
+    }
+    if (!room.stats.startedAt) room.stats.startedAt = Date.now();
+
+    const power = Math.max(0.25, Math.min(1, Number(hit.power) || 0.5));
+    const dirX = Math.max(-1, Math.min(1, Number(hit.dirX) || 0));
+    const dirY = Math.max(-1, Math.min(1, Number(hit.dirY) || 0));
+    const baseDamage = 0.42 + power * 0.52;
+    const critical = hit.sweetSpot || power >= 0.92;
+    const damage = Number((critical ? baseDamage * 1.24 : baseDamage).toFixed(2));
+
+    room.currentHp = Math.max(0, Number((room.currentHp - damage).toFixed(2)));
+    room.totalHitsReceived += 1;
+    room.stats.totalSwings += 1;
+    room.stats.totalHits += 1;
+
+    if (statPlayer) {
+      statPlayer.hits += 1;
+      statPlayer.totalDamage = Number((statPlayer.totalDamage + damage).toFixed(2));
+      if (power > statPlayer.bestPower) statPlayer.bestPower = power;
+    }
+
+    if (power > room.stats.strongestHitPower) {
+      room.stats.strongestHitPower = Number(power.toFixed(2));
+      room.stats.strongestHitPlayer = playerName;
+    }
+
+    let outcome: HitOutcome;
+    if (room.currentHp <= 0) {
+      outcome = 'break';
+      room.phase = 'broken';
+      room.roundIntroEndsAt = null;
+      room.turnSongOutro = false;
+      room.turnSongOutroEndsAt = null;
+      this.stopTurnInternal(room);
+      room.stats.breakerPlayerId = playerId;
+      room.stats.breakerName = playerName;
+      room.stats.brokenAt = Date.now();
+    } else {
+      outcome = critical ? 'critical' : 'hit';
+    }
+
+    if (room.phase === 'playing' && statPlayer && !room.config.unlimitedSwingsDuringSong) {
+      room.swingsLeftInTurn = Math.max(0, room.swingsLeftInTurn - 1);
+      if (room.swingsLeftInTurn <= 0) {
+        this.stopTurnInternal(room);
+        if (room.config.turnMode === 'queue') {
+          this.selectNextConnectedPlayer(room);
+        }
+      }
+    }
+
+    const result: HitResultPayload = {
+      swingId: crypto.randomUUID().slice(0, 10),
+      playerId,
+      playerName,
+      playerColor,
+      outcome,
+      damage,
+      damageStage: computeDamageStage(room.currentHp, room.maxHp),
+      power,
+      dirX,
+      dirY,
+      swingsLeftInTurn: room.swingsLeftInTurn,
+      source: hit.source ?? 'webcam',
+    };
+
+    room.lastActivityAt = Date.now();
+    return { result, state: this.toPublicState(room) };
+  }
+
   advanceTurn(code: string): RoomState | null {
     return this.endTurn(code, { advance: true });
   }
@@ -906,6 +1047,7 @@ export class RoomManager {
     }
 
     this.resetPinataForNewRound(room);
+    room.freePlayTurnNumber = 0;
     room.roundStarted = false;
     room.roundIntroEndsAt = null;
     room.turnSongOutro = false;
@@ -1056,6 +1198,7 @@ export class RoomManager {
       })),
       activePlayerIndex: room.activePlayerIndex,
       activePlayerId,
+      freePlayTurnNumber: room.freePlayTurnNumber,
       turnActive: room.turnActive,
       roundStarted: room.roundStarted,
       roundIntroEndsAt: room.roundIntroEndsAt,

@@ -21,6 +21,8 @@ import {
   type StrikeZoneCircle,
   type SwingCheckResult,
 } from './PhysicsRig';
+import { VirtualStick3D } from './VirtualStick3D';
+import type { VirtualStickFrame } from '../vision/stickKinematics';
 
 interface TargetRingVisual {
   group: THREE.Group;
@@ -65,6 +67,13 @@ export class PinataScene {
   private ropeMesh: THREE.Mesh;
   private strikeZonesGroup: THREE.Group;
   private targetRings: TargetRingVisual[] = [];
+  private strikeZonesEnabled = true;
+  private pinataVisible = true;
+  private defaultFog = new THREE.FogExp2('#150c22', 0.032);
+  private transparentBackground = false;
+  private virtualStick: VirtualStick3D;
+  private latestStickFrame: VirtualStickFrame | null = null;
+  private stickMinSwingSpeed = 3.6;
 
   // Visual stick swoosh trail
   private swooshMesh: THREE.Mesh;
@@ -90,7 +99,7 @@ export class PinataScene {
     this.remoteControlled = Boolean(callbacks.remoteControlled);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#150c22', 0.032);
+    this.scene.fog = this.defaultFog;
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -101,9 +110,10 @@ export class PinataScene {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: false,
+      alpha: true,
       powerPreference: 'high-performance',
     });
+    this.renderer.setClearColor('#150c22', 1);
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.shadowMap.enabled = true;
@@ -198,6 +208,8 @@ export class PinataScene {
     this.scene.add(this.swooshMesh);
 
     this.fx = new CelebrationFX(this.scene);
+    this.virtualStick = new VirtualStick3D();
+    this.scene.add(this.virtualStick.group);
     this.loadPinata('burrito', null);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -252,9 +264,10 @@ export class PinataScene {
     }
     this.fx.clear();
     this.pinata = createPinataModel(presetId, customData);
+    this.pinata.root.visible = this.pinataVisible;
     this.scene.add(this.pinata.root);
-    this.ropeMesh.visible = true;
-    this.strikeZonesGroup.visible = true;
+    this.ropeMesh.visible = this.pinataVisible;
+    this.strikeZonesGroup.visible = this.pinataVisible && this.strikeZonesEnabled;
     this.lastDamageStage = 0;
     this.physics.reset();
   }
@@ -265,6 +278,69 @@ export class PinataScene {
 
   setStrikeZoneMode(mode: StrikeZoneMode): void {
     this.physics.setStrikeZoneMode(mode);
+  }
+
+  setStrikeZonesVisible(visible: boolean): void {
+    this.strikeZonesEnabled = visible;
+    this.strikeZonesGroup.visible = visible && this.pinataVisible && this.lastDamageStage < 4;
+  }
+
+  setPinataVisible(visible: boolean): void {
+    this.pinataVisible = visible;
+    if (this.pinata) {
+      this.pinata.root.visible = visible;
+    }
+    this.ropeMesh.visible = visible && this.lastDamageStage < 4;
+    this.strikeZonesGroup.visible = visible && this.strikeZonesEnabled && this.lastDamageStage < 4;
+  }
+
+  setTransparentBackground(enabled: boolean): void {
+    this.transparentBackground = enabled;
+    if (enabled) {
+      this.renderer.setClearColor(0x000000, 0);
+      this.scene.fog = null;
+      this.patio.setVisible(false);
+    } else {
+      this.renderer.setClearColor('#150c22', 1);
+      this.scene.fog = this.defaultFog;
+      this.patio.setVisible(true);
+    }
+  }
+
+  getPinataWorldPosition(): { x: number; y: number; z: number } {
+    if (!this.pinata) return { x: 0, y: 0.8, z: 0 };
+    return {
+      x: this.pinata.root.position.x,
+      y: this.pinata.root.position.y,
+      z: this.pinata.root.position.z,
+    };
+  }
+
+  getCameraProjectionInfo(): {
+    fovDeg: number;
+    cameraZ: number;
+    lookAtY: number;
+    aspect: number;
+  } {
+    return {
+      fovDeg: this.camera.fov,
+      cameraZ: this.baseCameraPos.z,
+      lookAtY: 0.42,
+      aspect: this.camera.aspect || 16 / 9,
+    };
+  }
+
+  updateVirtualStick(frame: VirtualStickFrame | null, minSwingSpeed = 3.6): void {
+    this.latestStickFrame = frame;
+    this.stickMinSwingSpeed = minSwingSpeed;
+  }
+
+  flashVirtualStickImpact(color?: string): void {
+    this.virtualStick.flashImpact(color);
+  }
+
+  setVirtualStickColor(hex: string): void {
+    this.virtualStick.setAccentColor(hex);
   }
 
   shuffleStrikeZones(): void {
@@ -473,8 +549,9 @@ export class PinataScene {
     }
 
     this.fx.update(dt);
+    this.virtualStick.update(this.latestStickFrame, this.stickMinSwingSpeed, dt);
 
-    if (this.highQuality) {
+    if (this.highQuality && !this.transparentBackground) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -488,6 +565,10 @@ export class PinataScene {
     dt: number,
     elapsed: number,
   ): void {
+    if (!this.strikeZonesEnabled) {
+      this.strikeZonesGroup.visible = false;
+      return;
+    }
     const smooth = Math.min(1, dt * 8.5);
     const multi = zones.length > 1;
 
@@ -546,6 +627,7 @@ export class PinataScene {
     this.resizeObserver.disconnect();
     this.pinata?.dispose();
     this.patio.dispose();
+    this.virtualStick.dispose();
     this.fx.dispose();
     this.envRT.dispose();
     this.pmremGenerator.dispose();

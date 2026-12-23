@@ -991,6 +991,10 @@ export class PatioEnvironment {
     prevTex?.dispose();
   }
 
+  setVisible(visible: boolean): void {
+    this.group.visible = visible;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.muralTexture?.dispose();

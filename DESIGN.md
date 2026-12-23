@@ -39,3 +39,7 @@
 - **Sello rotado de Kermés** (`.kermes-stamp`) y **línea perforada de boleto** (`.kermes-perf`).
 - **Fichas / frijolitos de color** (`.frijol`) para identificar jugadores en la lista de turnos.
 - **Botones táctiles** (`.loteria-btn`) que se hunden al presionar.
+
+## Reglas de copy / terminología de UI
+- **Siempre escribir `"palo de piñata"` / `"palos de piñata"`** en cualquier texto visible de interfaz en español (botones, etiquetas, títulos, tooltips, estados y mensajes de ayuda). **Nunca** usar `"palo"` aislado.
+- En textos en inglés, mantener la equivalencia `"piñata stick"` / `"piñata sticks"` cuando corresponda.

@@ -17,6 +17,7 @@ import {
   type HostRemoteAuthPayload,
   type HostRemotePairAck,
   type HostSwingEvaluation,
+  type HostWebcamHitPayload,
   type JoinPlayerAck,
   type JoinPlayerPayload,
   type PinataConfig,
@@ -117,6 +118,25 @@ const io = new Server(httpServer, {
 const rooms = new RoomManager({
   aiStylizeAvailable: Boolean(process.env.GEMINI_API_KEY),
 });
+
+interface CameraSession {
+  receiverSocketId: string;
+  senderSocketId: string | null;
+}
+
+const cameraSessions = new Map<string, CameraSession>();
+const CAM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateCameraSessionId(): string {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    let id = '';
+    for (let i = 0; i < 6; i++) {
+      id += CAM_CODE_CHARS[Math.floor(Math.random() * CAM_CODE_CHARS.length)];
+    }
+    if (!cameraSessions.has(id)) return id;
+  }
+  return `C${Date.now().toString(36).slice(-5).toUpperCase()}`;
+}
 
 io.on('connection', (socket) => {
   socket.on('room:check', (rawCode: string, ack?: (res: CheckRoomAck) => void) => {
@@ -312,6 +332,22 @@ io.on('connection', (socket) => {
     io.to(resolved.state.code).emit('room:state', resolved.state);
   });
 
+  socket.on('host:webcam_hit', (payload: HostWebcamHitPayload) => {
+    const code = normalizeRoomCode(payload?.roomCode ?? '');
+    if (!code || !rooms.isHost(code, socket.id)) return;
+    const resolved = rooms.applyDirectHostHit(code, {
+      power: payload.power,
+      dirX: payload.dirX,
+      dirY: payload.dirY,
+      sweetSpot: Boolean(payload.sweetSpot),
+      source: payload.source ?? 'webcam',
+    });
+    if (!resolved) return;
+
+    io.to(resolved.state.code).emit('pinata:hit_result', resolved.result);
+    io.to(resolved.state.code).emit('room:state', resolved.state);
+  });
+
   socket.on('host:pose_sync', (payload: { roomCode: string; pose: PinataPoseSync }) => {
     const code = normalizeRoomCode(payload?.roomCode ?? '');
     if (!code || !payload?.pose || !rooms.isHost(code, socket.id)) return;
@@ -421,7 +457,70 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('cam:host_create', (ack?: (res: { ok: boolean; sessionId?: string }) => void) => {
+    const sessionId = generateCameraSessionId();
+    cameraSessions.set(sessionId, {
+      receiverSocketId: socket.id,
+      senderSocketId: null,
+    });
+    socket.join(`cam:${sessionId}`);
+    ack?.({ ok: true, sessionId });
+  });
+
+  socket.on('cam:host_close', (payload: { sessionId: string }) => {
+    const sessionId = normalizeRoomCode(payload?.sessionId ?? '');
+    const session = cameraSessions.get(sessionId);
+    if (!session || session.receiverSocketId !== socket.id) return;
+    socket.to(`cam:${sessionId}`).emit('cam:peer_disconnected', { reason: 'host_closed' });
+    cameraSessions.delete(sessionId);
+    socket.leave(`cam:${sessionId}`);
+  });
+
+  socket.on(
+    'cam:sender_join',
+    (
+      payload: { sessionId: string },
+      ack?: (res: { ok: boolean; error?: string }) => void,
+    ) => {
+      const sessionId = normalizeRoomCode(payload?.sessionId ?? '');
+      const session = cameraSessions.get(sessionId);
+      if (!session) {
+        ack?.({ ok: false, error: 'Sesión de cámara no encontrada o expirada.' });
+        return;
+      }
+      if (session.senderSocketId && session.senderSocketId !== socket.id) {
+        io.to(session.senderSocketId).emit('cam:peer_disconnected', { reason: 'replaced' });
+      }
+      session.senderSocketId = socket.id;
+      socket.join(`cam:${sessionId}`);
+      io.to(session.receiverSocketId).emit('cam:sender_joined', { sessionId });
+      ack?.({ ok: true });
+    },
+  );
+
+  socket.on('cam:signal', (payload: { sessionId: string; data: unknown }) => {
+    const sessionId = normalizeRoomCode(payload?.sessionId ?? '');
+    const session = cameraSessions.get(sessionId);
+    if (!session) return;
+    if (socket.id === session.receiverSocketId && session.senderSocketId) {
+      io.to(session.senderSocketId).emit('cam:signal', { sessionId, data: payload.data });
+    } else if (socket.id === session.senderSocketId) {
+      io.to(session.receiverSocketId).emit('cam:signal', { sessionId, data: payload.data });
+    }
+  });
+
   socket.on('disconnect', () => {
+    for (const [sessionId, session] of cameraSessions.entries()) {
+      if (session.receiverSocketId === socket.id) {
+        if (session.senderSocketId) {
+          io.to(session.senderSocketId).emit('cam:peer_disconnected', { reason: 'host_left' });
+        }
+        cameraSessions.delete(sessionId);
+      } else if (session.senderSocketId === socket.id) {
+        session.senderSocketId = null;
+        io.to(session.receiverSocketId).emit('cam:peer_disconnected', { reason: 'sender_left' });
+      }
+    }
     const disconnected = rooms.disconnectSocket(socket.id);
     if (disconnected && !disconnected.isHost) {
       io.to(disconnected.roomCode).emit('room:state', disconnected.state);

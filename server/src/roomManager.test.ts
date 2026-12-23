@@ -584,4 +584,96 @@ describe('RoomManager', () => {
     manager.restartRound(state.code);
     expect(manager.registerSwing(state.code, 'host-demo', swingPayload).ok).toBe(true);
   });
+
+  it('supports free-play timed turns with zero registered players and direct webcam hits', () => {
+    const manager = new RoomManager({ rng: () => 0.1 });
+    const { state } = manager.createRoom('host-1', { config: { durability: 'quick' } });
+
+    // Default freePlayMode=false still rejects starting a round with 0 players
+    expect(manager.startRoundIntro(state.code, 16_000, 1000)).toBeNull();
+
+    // Enable freePlayMode
+    manager.updateConfig(state.code, { freePlayMode: true });
+    const intro = manager.startRoundIntro(state.code, 16_000, 1000);
+    expect(intro).not.toBeNull();
+    expect(intro!.freePlayTurnNumber).toBe(1);
+
+    // Complete intro -> timed Turn 1 starts automatically
+    const started = manager.completeRoundIntro(state.code, 17_000);
+    expect(started).not.toBeNull();
+    expect(started!.turnActive).toBe(true);
+    expect(started!.turnEndsAt).not.toBeNull();
+    expect(started!.freePlayTurnNumber).toBe(1);
+
+    // Direct webcam hit during Turn 1 attributes damage to "Turno 1"
+    const h1 = manager.applyDirectHostHit(state.code, {
+      power: 0.85,
+      dirX: 0.9,
+      dirY: 0.1,
+      sweetSpot: true,
+      source: 'webcam',
+    });
+    expect(h1).not.toBeNull();
+    expect(h1!.result.playerName).toBe('Turno 1');
+    expect(h1!.result.source).toBe('webcam');
+    expect(h1!.result.outcome).toBe('critical');
+    expect(h1!.state.totalHitsReceived).toBe(1);
+
+    // Cutoff to outro blocks hits
+    manager.cutoffTurnForSongOutro(state.code, 5, 36_000);
+    expect(
+      manager.applyDirectHostHit(state.code, {
+        power: 0.8,
+        dirX: 0.5,
+        dirY: 0,
+        sweetSpot: false,
+      }),
+    ).toBeNull();
+
+    // Advancing after outro increments freePlayTurnNumber to 2
+    const next = manager.endTurn(state.code, { advance: true });
+    expect(next).not.toBeNull();
+    expect(next!.freePlayTurnNumber).toBe(2);
+
+    // Start Turn 2 and keep hitting until piñata breaks
+    manager.startTurn(state.code, undefined, 45_000);
+    let broken = false;
+    for (let i = 0; i < 25; i++) {
+      const res = manager.applyDirectHostHit(state.code, {
+        power: 0.95,
+        dirX: -0.9,
+        dirY: 0.2,
+        sweetSpot: true,
+        source: 'webcam',
+      });
+      if (res?.result.outcome === 'break') {
+        expect(res.result.playerName).toBe('Turno 2');
+        broken = true;
+        break;
+      }
+    }
+    expect(broken).toBe(true);
+  });
+
+  it('attributes applyDirectHostHit to the active connected player when registered', () => {
+    const manager = new RoomManager({ rng: () => 0.2 });
+    const { state } = manager.createRoom('host-1');
+    const p = manager.joinPlayer(state.code, 'sock-1', 'Mateo', '#2A7B4F');
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+
+    manager.startTurn(state.code, 30, 1000);
+    const hit = manager.applyDirectHostHit(state.code, {
+      power: 0.72,
+      dirX: 0.8,
+      dirY: 0.1,
+      sweetSpot: false,
+      source: 'webcam',
+    });
+    expect(hit).not.toBeNull();
+    expect(hit!.result.playerId).toBe(p.playerId);
+    expect(hit!.result.playerName).toBe('Mateo');
+    expect(hit!.state.players[0].hits).toBe(1);
+    expect(hit!.state.players[0].totalDamage).toBeGreaterThan(0);
+  });
 });

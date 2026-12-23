@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, PlusCircle, Users, X } from 'lucide-react';
+import { ArrowRight, Camera, PlusCircle, Users, X } from 'lucide-react';
 import {
   formatRoomCode,
   normalizeRoomCode,
@@ -25,6 +25,7 @@ interface HomeViewProps {
   onRoomCreated: (state: RoomState) => void;
   onJoinRoom: (code: string) => void;
   onResumeHost: (code: string) => void;
+  onOpenWebcamLab?: () => void;
 }
 
 function extractPinFromInput(raw: string): string {
@@ -37,6 +38,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onRoomCreated,
   onJoinRoom,
   onResumeHost,
+  onOpenWebcamLab,
 }) => {
   const { t, translateServerError } = useI18n();
   const [pinInput, setPinInput] = useState('');
@@ -343,7 +345,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </form>
         </div>
 
-        <footer className="text-center text-xs font-semibold text-[#665249] pt-1 space-y-1">
+        <footer className="text-center text-xs font-semibold text-[#665249] pt-1 space-y-2">
+          {onOpenWebcamLab && (
+            <div>
+              <button
+                type="button"
+                onClick={onOpenWebcamLab}
+                className="loteria-btn inline-flex items-center gap-1.5 rounded-[4px] border-2 border-[#261A16] bg-[#E5A91A] px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#261A16]"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                {t('home.webcamLabBtn')}
+              </button>
+            </div>
+          )}
           <div>{t('home.footer')}</div>
           <div className="text-[11px] font-extrabold tracking-wider uppercase text-[#261A16]/75">
             By Absa &amp; Neon

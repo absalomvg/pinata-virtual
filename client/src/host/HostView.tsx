@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Camera,
+  CameraOff,
   Check,
   ChevronDown,
   Copy,
@@ -8,6 +10,7 @@ import {
   Lightbulb,
   LightbulbOff,
   Link2,
+  Lock,
   LogOut,
   Maximize2,
   Minimize2,
@@ -18,8 +21,10 @@ import {
   Settings,
   Share2,
   SkipForward,
+  SlidersHorizontal,
   Smartphone,
   Target,
+  Unlock,
   Users,
   Volume2,
   VolumeX,
@@ -29,6 +34,7 @@ import {
   DEFAULT_TURN_CUTOFF_SEC,
   DEFAULT_TURN_SONG_END_SEC,
   DEFAULT_YOUTUBE_VIDEO_ID,
+  STICK_COLORS,
   formatRoomCode,
   normalizeRoomCode,
   type CloseRoomAck,
@@ -62,6 +68,12 @@ import { PINATA_PRESETS, findPresetIndex } from './pinataPresets';
 import { StrikeZonePanel } from './StrikeZonePanel';
 import { TurnOverlay } from './TurnOverlay';
 import { VictoryModal } from './VictoryModal';
+import {
+  loadWebcamCalibration,
+  type PreferredLabView,
+  type WebcamCalibrationProfile,
+} from '../vision/webcamCalibration';
+import { useWebcamStickController } from '../vision/useWebcamStickController';
 import { YouTubeSongPlayer, type YouTubeSongPlayerHandle } from './YouTubeSongPlayer';
 
 interface FloatingCallout {
@@ -99,6 +111,9 @@ export const HostView: React.FC<HostViewProps> = ({
   );
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const camVideoRef = useRef<HTMLVideoElement | null>(null);
+  const skeletonCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<PinataScene | null>(null);
   const ytPlayerRef = useRef<YouTubeSongPlayerHandle | null>(null);
   const audioRef = useRef<HostAudio | null>(null);
@@ -136,6 +151,11 @@ export const HostView: React.FC<HostViewProps> = ({
   const [remoteQrDataUrl, setRemoteQrDataUrl] = useState('');
   const [remoteQrLoading, setRemoteQrLoading] = useState(false);
   const [remoteQrError, setRemoteQrError] = useState<string | null>(null);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
+  const [camProfile, setCamProfile] = useState<WebcamCalibrationProfile>(() =>
+    loadWebcamCalibration(),
+  );
+  const [camDisplayMode, setCamDisplayMode] = useState<PreferredLabView>('pip');
   const [turnStarting, setTurnStarting] = useState(false);
   const [highQuality, setHighQuality] = useState(true);
   const [inStrikeZone, setInStrikeZone] = useState(true);
@@ -644,31 +664,116 @@ export const HostView: React.FC<HostViewProps> = ({
       !roomState.turnSongOutro,
   );
 
-  // Spacebar shortcut to test hitting the piñata directly on desktop (disabled once round starts)
+  const canUseFreePlaySpace = Boolean(
+    roomState &&
+      roomState.phase !== 'broken' &&
+      roomState.config.freePlayMode &&
+      roomState.turnActive &&
+      !roomState.turnSongOutro &&
+      roomState.roundIntroEndsAt === null &&
+      !roomState.players.some((p) => p.connected),
+  );
+
+  const canWebcamHit = Boolean(
+    roomState &&
+      roomState.phase !== 'broken' &&
+      roomState.roundIntroEndsAt === null &&
+      !roomState.turnSongOutro &&
+      (roomState.turnActive || !roomState.roundStarted),
+  );
+
+  const handleDirectWebcamHit = useCallback(
+    (hit: { power: number; dirX: number; dirY: number; sweetSpot: boolean }) => {
+      const current = roomStateRef.current;
+      if (!current || current.phase === 'broken') return;
+      audioRef.current?.unlock();
+      getSocket().emit('host:webcam_hit', {
+        roomCode: current.code,
+        power: hit.power,
+        dirX: hit.dirX,
+        dirY: hit.dirY,
+        sweetSpot: hit.sweetSpot,
+        source: 'webcam',
+      });
+    },
+    [],
+  );
+
+  const webcam = useWebcamStickController({
+    sceneRef,
+    videoRef: camVideoRef,
+    skeletonCanvasRef,
+    pipCanvasRef,
+    profile: camProfile,
+    displayMode: camDisplayMode,
+    canHit: canWebcamHit,
+    onDirectHit: handleDirectWebcamHit,
+    onBeforeStart: () => {
+      audioRef.current?.unlock();
+    },
+  });
+
+  // Reload saved calibration profile when returning to this tab/window
   useEffect(() => {
-    if (!canUseHostTestSwing) return;
+    const onFocus = () => setCamProfile(loadWebcamCalibration());
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  // Tint the 3D virtual stick to match the active player (or free-play rotating turn color)
+  useEffect(() => {
+    if (!roomState || webcam.cameraStatus !== 'active') return;
+    const activeP = roomState.players.find((p) => p.id === roomState.activePlayerId && p.connected);
+    if (activeP) {
+      sceneRef.current?.setVirtualStickColor(activeP.color);
+    } else if (roomState.config.freePlayMode) {
+      const turnNum = Math.max(1, roomState.freePlayTurnNumber ?? 1);
+      sceneRef.current?.setVirtualStickColor(STICK_COLORS[(turnNum - 1) % STICK_COLORS.length]);
+    }
+  }, [roomState, webcam.cameraStatus]);
+
+  // Spacebar shortcut for pre-round test swing OR active free-play turn fallback
+  useEffect(() => {
+    if (!canUseHostTestSwing && !canUseFreePlaySpace) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'Space' &&
         !galleryOpen &&
         !helpOpen &&
         !remoteQrOpen &&
+        !webcam.qrOpen &&
         !closeConfirmOpen &&
         !restartConfirmOpen &&
         !pinataPickerOpen &&
         document.activeElement?.tagName !== 'INPUT'
       ) {
         e.preventDefault();
-        triggerTestSwing();
+        if (canUseFreePlaySpace && roomStateRef.current) {
+          const power = Number((0.55 + Math.random() * 0.42).toFixed(2));
+          const dirX = Math.random() > 0.5 ? 0.85 : -0.85;
+          audioRef.current?.unlock();
+          getSocket().emit('host:webcam_hit', {
+            roomCode: roomStateRef.current.code,
+            power,
+            dirX,
+            dirY: -0.15,
+            sweetSpot: false,
+            source: 'keyboard',
+          });
+        } else {
+          triggerTestSwing();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     canUseHostTestSwing,
+    canUseFreePlaySpace,
     galleryOpen,
     helpOpen,
     remoteQrOpen,
+    webcam.qrOpen,
     closeConfirmOpen,
     restartConfirmOpen,
     pinataPickerOpen,
@@ -990,6 +1095,7 @@ export const HostView: React.FC<HostViewProps> = ({
   const handleConfirmCloseRoom = () => {
     if (!roomState || closingRoom) return;
     setClosingRoom(true);
+    webcam.stopCamera();
     audioRef.current?.stopBackgroundMusic();
     audioRef.current?.stopRoundIntro();
     audioRef.current?.stopCelebrationMusic();
@@ -1100,8 +1206,50 @@ export const HostView: React.FC<HostViewProps> = ({
         audioRef.current?.unlock();
       }}
     >
+      {/* Dark grid layer for "Solo Puntos" camera mode */}
+      {webcam.cameraStatus === 'active' && camDisplayMode === 'skeleton_only' && (
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundColor: '#1C1412',
+            backgroundImage:
+              'linear-gradient(to right, rgba(251,247,238,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(251,247,238,0.06) 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
+          }}
+        />
+      )}
+
+      {/* Persistent <video> element for local or WebRTC phone camera */}
+      <video
+        ref={camVideoRef}
+        playsInline
+        muted
+        autoPlay
+        className={
+          webcam.cameraStatus === 'active' && camDisplayMode === 'ar_mirror'
+            ? 'pointer-events-none absolute inset-0 h-full w-full object-cover -scale-x-100 opacity-100'
+            : 'pointer-events-none fixed left-0 top-0 h-px w-px opacity-0'
+        }
+      />
+
+      {webcam.cameraStatus === 'active' && camDisplayMode === 'ar_mirror' && (
+        <div className="pointer-events-none absolute inset-0 bg-[#1C1412]/28" />
+      )}
+
       {/* Full-bleed 3D Three.js Stage */}
       <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
+
+      {/* Full-body 33-pt skeleton overlay (AR Mirror w/ skeleton or Solo Puntos) */}
+      <canvas
+        ref={skeletonCanvasRef}
+        className={`pointer-events-none absolute inset-0 h-full w-full z-10 ${
+          webcam.cameraStatus === 'active' &&
+          (camDisplayMode === 'skeleton_only' ||
+            (camDisplayMode === 'ar_mirror' && camProfile.showBodySkeleton))
+            ? 'opacity-100'
+            : 'opacity-0'
+        }`}
+      />
 
       {/* Top HUD Bar */}
       <header className="fixed top-3.5 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-2.5 pointer-events-none">
@@ -1388,6 +1536,160 @@ export const HostView: React.FC<HostViewProps> = ({
             {highQuality ? <Lightbulb className="w-4 h-4" /> : <LightbulbOff className="w-4 h-4" />}
           </button>
 
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setCameraMenuOpen((v) => !v);
+              }}
+              className={`loteria-btn inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[6px] text-xs font-extrabold ${
+                webcam.cameraStatus === 'active'
+                  ? 'bg-[#2A7B4F] text-[#FBF7EE] hover:bg-[#389462]'
+                  : 'bg-[#FBF7EE] text-[#261A16] hover:bg-[#E3EFF5]'
+              }`}
+              title={t('host.cameraTitle')}
+              aria-label={t('host.cameraTitle')}
+            >
+              <Camera className="w-4 h-4" />
+              <span className="hidden md:inline">{t('host.cameraBtn')}</span>
+              {webcam.cameraStatus === 'active' && (
+                <span className="w-2 h-2 rounded-full bg-[#FBF7EE] animate-pulse" />
+              )}
+            </button>
+
+            {cameraMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="loteria-card absolute right-0 top-full mt-2 w-72 z-40"
+              >
+                <div className="loteria-card-inner border-[#1E6FA8] p-3 space-y-2.5 text-[#261A16]">
+                  <div className="flex items-center justify-between border-b border-[#261A16]/15 pb-1.5">
+                    <span className="font-display text-sm font-black">{t('host.cameraMenuTitle')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCameraMenuOpen(false)}
+                      className="rounded border border-[#261A16] bg-[#EFE4CC] p-0.5"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Camera source */}
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#665249]">
+                      {t('host.cameraSource')}
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void webcam.startLocalCamera()}
+                        className={`loteria-btn inline-flex items-center justify-center gap-1.5 rounded-[4px] py-1.5 px-2 text-xs font-extrabold uppercase ${
+                          webcam.cameraSource === 'local' && webcam.cameraStatus === 'active'
+                            ? 'bg-[#2A7B4F] text-[#FBF7EE]'
+                            : 'bg-[#FBF7EE] text-[#261A16]'
+                        }`}
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        {t('host.cameraLocal')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCameraMenuOpen(false);
+                          void webcam.startRemoteCamera();
+                        }}
+                        className={`loteria-btn inline-flex items-center justify-center gap-1.5 rounded-[4px] py-1.5 px-2 text-xs font-extrabold uppercase ${
+                          webcam.cameraSource === 'remote' && webcam.cameraStatus === 'active'
+                            ? 'bg-[#1E6FA8] text-[#FBF7EE]'
+                            : 'bg-[#E3EFF5] text-[#261A16]'
+                        }`}
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        {t('host.cameraPhoneQr')}
+                      </button>
+                      {webcam.cameraStatus !== 'idle' && (
+                        <button
+                          type="button"
+                          onClick={webcam.stopCamera}
+                          className="loteria-btn inline-flex items-center justify-center gap-1.5 rounded-[4px] bg-[#C82829] text-[#FBF7EE] py-1.5 px-2 text-xs font-extrabold uppercase"
+                        >
+                          <CameraOff className="w-3.5 h-3.5" />
+                          {t('host.cameraOff')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {webcam.cameraError && (
+                    <div className="rounded-[4px] border border-[#C82829] bg-[#C82829]/12 px-2 py-1.5 text-[11px] font-bold text-[#9B1C1C]">
+                      {webcam.cameraError}
+                    </div>
+                  )}
+
+                  {/* View mode selector */}
+                  {webcam.cameraStatus === 'active' && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#665249]">
+                        {t('host.cameraViewMode')}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: 'stick_only', label: 'Patio + Palo de piñata' },
+                            { id: 'pip', label: 'Patio + PiP' },
+                            { id: 'ar_mirror', label: 'Espejo AR' },
+                            { id: 'skeleton_only', label: 'Solo Puntos' },
+                          ] as Array<{ id: PreferredLabView; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setCamDisplayMode(opt.id)}
+                            className={`rounded-[3px] border border-[#261A16] py-1 text-[10px] font-extrabold uppercase ${
+                              camDisplayMode === opt.id
+                                ? 'bg-[#1E6FA8] text-[#FBF7EE]'
+                                : 'bg-[#FBF7EE] text-[#261A16]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Free-play timed mode toggle */}
+                  {roomState && (
+                    <label className="flex items-center justify-between gap-2 rounded-[4px] border border-[#261A16] bg-[#F6ECD6] px-2.5 py-1.5 text-[11px] font-bold cursor-pointer">
+                      <span>{t('queue.freePlayBtn')}</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(roomState.config.freePlayMode)}
+                        onChange={(e) => handleUpdateConfig({ freePlayMode: e.target.checked })}
+                        className="accent-[#2A7B4F]"
+                      />
+                    </label>
+                  )}
+
+                  {/* Calibration link */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      webcam.stopCamera();
+                      setCameraMenuOpen(false);
+                      onNavigate('/webcam-lab');
+                    }}
+                    className="loteria-btn w-full inline-flex items-center justify-center gap-1.5 rounded-[4px] bg-[#E5A91A] text-[#261A16] py-1.5 px-2 text-[11px] font-extrabold uppercase"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    {t('host.cameraCalibrate')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => setStrikePanelHidden((v) => !v)}
@@ -1521,7 +1823,140 @@ export const HostView: React.FC<HostViewProps> = ({
           onSelectPlayer={handleSelectPlayer}
           onRemovePlayer={handleRemovePlayer}
           onRequestRestartRound={() => setRestartConfirmOpen(true)}
+          onToggleFreePlay={(freePlayMode) => handleUpdateConfig({ freePlayMode })}
+          cameraActive={webcam.cameraStatus === 'active'}
         />
+      )}
+
+      {/* Bottom-right Camera PiP & live clutch pill (avoids overlapping TurnOverlay on bottom-left) */}
+      {webcam.cameraStatus === 'active' && (
+        <div className="fixed bottom-5 right-5 z-20 flex flex-col items-end gap-2 pointer-events-none">
+          {camDisplayMode === 'pip' && (
+            <div className="loteria-card w-56 sm:w-64 pointer-events-auto">
+              <div className="loteria-card-inner border-[#1E6FA8] p-1.5">
+                <div className="relative overflow-hidden rounded-[2px] border border-[#261A16] bg-[#1C1412]">
+                  <canvas ref={pipCanvasRef} width={320} height={240} className="block w-full h-auto" />
+                  <div className="absolute bottom-1 right-1 rounded bg-[#261A16]/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#E5A91A]">
+                    {webcam.telemetry.fps} FPS
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-1.5">
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-[4px] border-2 border-[#261A16] px-2.5 py-1 font-mono text-[10px] font-bold uppercase shadow-[2px_2px_0_#261A16] ${
+                webcam.telemetry.clutched
+                  ? 'bg-[#2A7B4F] text-[#FBF7EE]'
+                  : 'bg-[#FBF7EE] text-[#665249]'
+              }`}
+            >
+              {webcam.telemetry.clutched ? (
+                <Unlock className="w-3 h-3" />
+              ) : (
+                <Lock className="w-3 h-3" />
+              )}
+              {webcam.telemetry.clutched ? 'PALO DE PIÑATA ACTIVO' : 'PALO DE PIÑATA BLOQUEADO'}
+            </div>
+            <div className="inline-flex items-center gap-1 rounded-[4px] border-2 border-[#261A16] bg-[#1E6FA8] px-2 py-1 font-mono text-[10px] font-bold uppercase text-[#FBF7EE] shadow-[2px_2px_0_#261A16]">
+              <span>{webcam.cameraSource === 'remote' ? 'QR' : 'CAM'}</span>
+              <span>{webcam.telemetry.fps}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Remote Phone Camera QR Modal (WebRTC) */}
+      {webcam.qrOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1412]/70 p-4">
+          <div className="loteria-card w-full max-w-sm">
+            <div className="loteria-card-inner border-[#1E6FA8] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-black leading-tight text-[#261A16]">
+                    {t('host.cameraPhoneQr')}
+                  </h2>
+                  <p className="text-[11px] font-bold text-[#665249]">
+                    {webcam.remoteStatus === 'connecting'
+                      ? 'Conectando video WebRTC...'
+                      : webcam.remoteStatus === 'connected'
+                        ? '¡Conectado! Cargando MediaPipe...'
+                        : webcam.remoteStatus === 'error'
+                          ? 'Revisa la conexión e intenta de nuevo.'
+                          : 'Escanea este QR con tu iPhone o Android.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => webcam.setQrOpen(false)}
+                  className="rounded border border-[#261A16] bg-[#EFE4CC] p-1 text-[#261A16]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-col items-center justify-center rounded-[4px] border-2 border-[#261A16] bg-[#FBF7EE] p-3">
+                {webcam.remoteQrDataUrl ? (
+                  <img
+                    src={webcam.remoteQrDataUrl}
+                    alt="QR cámara remota"
+                    className="h-48 w-48 rounded-[2px]"
+                  />
+                ) : (
+                  <div className="flex h-48 w-48 items-center justify-center font-mono text-xs text-[#665249]">
+                    Generando QR...
+                  </div>
+                )}
+                {webcam.remoteSessionId && (
+                  <div className="mt-2 font-mono text-xs font-bold tracking-widest text-[#1E6FA8]">
+                    SESIÓN {webcam.remoteSessionId}
+                  </div>
+                )}
+              </div>
+
+              {webcam.qrNeedsHttpsWarning && (
+                <div className="space-y-1.5 rounded-[4px] border-2 border-[#F08A1A] bg-[#F08A1A]/15 p-2.5 text-[11px]">
+                  <div className="font-extrabold text-[#261A16]">
+                    Safari exige HTTPS para usar la cámara
+                  </div>
+                  <p className="text-[#665249]">
+                    Abre esta sala desde tu URL HTTPS o pégala aquí:
+                  </p>
+                  <input
+                    type="url"
+                    value={webcam.publicOrigin}
+                    onChange={(e) => webcam.setPublicOrigin(e.target.value)}
+                    placeholder="https://tu-tunel.trycloudflare.com"
+                    className="w-full rounded-[3px] border border-[#261A16] bg-white px-2 py-1 font-mono text-[11px] text-[#261A16]"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={webcam.handleCopySenderLink}
+                  disabled={!webcam.remoteSenderUrl}
+                  className="loteria-btn flex-1 inline-flex items-center justify-center gap-1.5 rounded-[4px] border-2 border-[#261A16] bg-[#EFE4CC] px-3 py-2 text-xs font-extrabold uppercase tracking-wider text-[#261A16] disabled:opacity-50"
+                >
+                  {webcam.linkCopied ? (
+                    <Check className="h-3.5 w-3.5 text-[#2A7B4F]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {webcam.linkCopied ? 'Copiado' : 'Copiar link'}
+                </button>
+                <button
+                  type="button"
+                  onClick={webcam.stopCamera}
+                  className="loteria-btn rounded-[4px] border-2 border-[#261A16] bg-[#C82829] px-3 py-2 text-xs font-extrabold uppercase tracking-wider text-[#FBF7EE]"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Top-Right Floating Stack: Strike Zone Panel + Compact QR Card */}

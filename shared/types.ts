@@ -78,6 +78,8 @@ export interface PinataConfig {
   unlimitedSwingsDuringSong: boolean;
   /** When true, active player can swing continuously without waiting for the Start Turn button */
   continuousMode: boolean;
+  /** When true, host can run timed turns and break the piñata without requiring registered players */
+  freePlayMode?: boolean;
   defaultSound: FeedbackSound;
   customData?: CustomPinataData | null;
 }
@@ -116,6 +118,8 @@ export interface RoomState {
   players: PlayerInfo[];
   activePlayerIndex: number;
   activePlayerId: string | null;
+  /** Sequential turn counter (1, 2, 3...) when running free-play timed turns with no registered players */
+  freePlayTurnNumber?: number;
   /** True only after the Host presses the Start Turn button while the song is playing */
   turnActive: boolean;
   /** True once the round intro has completed and the first turn has started */
@@ -150,7 +154,7 @@ export interface SwingPayload {
   /** Peak linear acceleration in m/s^2 */
   peakAccel: number;
   /** Input source */
-  source: 'gyro' | 'touch' | 'keyboard';
+  source: 'gyro' | 'touch' | 'keyboard' | 'webcam';
   timestamp: number;
 }
 
@@ -169,6 +173,15 @@ export interface HostSwingEvaluation {
   /** Bonus multiplier when hitting dead center / sweet spot */
   sweetSpot: boolean;
   power: number;
+}
+
+export interface HostWebcamHitPayload {
+  roomCode: string;
+  power: number;
+  dirX: number;
+  dirY: number;
+  sweetSpot: boolean;
+  source?: 'webcam' | 'keyboard';
 }
 
 export interface HitResultPayload {
@@ -322,6 +335,7 @@ export const DEFAULT_PINATA_CONFIG: PinataConfig = {
   turnYoutubeVideoId: DEFAULT_YOUTUBE_VIDEO_ID,
   unlimitedSwingsDuringSong: true,
   continuousMode: false,
+  freePlayMode: false,
   defaultSound: 'boxing_bell',
   customData: null,
 };

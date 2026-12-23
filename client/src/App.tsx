@@ -3,12 +3,16 @@ import { normalizeRoomCode, type RoomState } from '../../shared/types';
 import { MobileView } from './controller/MobileView';
 import { HomeView } from './home/HomeView';
 import { HostView } from './host/HostView';
+import { WebcamLabView } from './vision/WebcamLabView';
+import { WebcamSenderView } from './vision/WebcamSenderView';
 import { getStoredLocale } from './i18n';
 import { TRANSLATIONS } from './i18n/translations';
 
 type AppRoute =
   | { mode: 'home' }
   | { mode: 'host'; code: string }
+  | { mode: 'webcam-lab' }
+  | { mode: 'webcam-sender'; sessionId: string }
   | {
       mode: 'play';
       code: string;
@@ -19,6 +23,15 @@ type AppRoute =
 function parseRoute(): AppRoute {
   const path = window.location.pathname;
   const params = new URLSearchParams(window.location.search);
+
+  if (/^\/webcam-lab\/?$/i.test(path)) {
+    return { mode: 'webcam-lab' };
+  }
+
+  const senderMatch = path.match(/^\/webcam-sender\/([A-Za-z0-9_-]{3,24})\/?$/i);
+  if (senderMatch) {
+    return { mode: 'webcam-sender', sessionId: normalizeRoomCode(senderMatch[1]) };
+  }
 
   const hostMatch = path.match(/^\/host\/([A-Za-z0-9-]{1,12})\/?$/i);
   if (hostMatch) {
@@ -163,11 +176,20 @@ export const App: React.FC = () => {
           initialHostRemoteToken={route.hostRemoteToken ?? null}
           onNavigateHome={() => navigate('/')}
         />
+      ) : route.mode === 'webcam-lab' ? (
+        <WebcamLabView onNavigateHome={() => navigate('/')} />
+      ) : route.mode === 'webcam-sender' ? (
+        <WebcamSenderView
+          key={route.sessionId}
+          sessionId={route.sessionId}
+          onNavigateHome={() => navigate('/')}
+        />
       ) : (
         <HomeView
           onRoomCreated={handleRoomCreated}
           onJoinRoom={handleJoinRoom}
           onResumeHost={handleResumeHost}
+          onOpenWebcamLab={() => navigate('/webcam-lab')}
         />
       )}
     </AppErrorBoundary>
