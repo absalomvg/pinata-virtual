@@ -12,3 +12,7 @@ services:
         value: production
       - key: GEMINI_API_KEY
         sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_METRICS_TOKEN
+        sync: false

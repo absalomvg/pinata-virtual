@@ -155,7 +155,9 @@ export const HostView: React.FC<HostViewProps> = ({
   const [camProfile, setCamProfile] = useState<WebcamCalibrationProfile>(() =>
     loadWebcamCalibration(),
   );
-  const [camDisplayMode, setCamDisplayMode] = useState<PreferredLabView>('pip');
+  const [camDisplayMode, setCamDisplayMode] = useState<PreferredLabView>(
+    () => loadWebcamCalibration().preferredView,
+  );
   const [turnStarting, setTurnStarting] = useState(false);
   const [highQuality, setHighQuality] = useState(true);
   const [inStrikeZone, setInStrikeZone] = useState(true);
@@ -1672,13 +1674,18 @@ export const HostView: React.FC<HostViewProps> = ({
                     </label>
                   )}
 
-                  {/* Calibration link */}
+                  {/* Calibration link (preserves active phone/local camera session!) */}
                   <button
                     type="button"
                     onClick={() => {
-                      webcam.stopCamera();
                       setCameraMenuOpen(false);
-                      onNavigate('/webcam-lab');
+                      if (roomState?.code) {
+                        onNavigate(
+                          `/webcam-lab?returnTo=${encodeURIComponent(`/host/${roomState.code}`)}`,
+                        );
+                      } else {
+                        onNavigate('/webcam-lab');
+                      }
                     }}
                     className="loteria-btn w-full inline-flex items-center justify-center gap-1.5 rounded-[4px] bg-[#E5A91A] text-[#261A16] py-1.5 px-2 text-[11px] font-extrabold uppercase"
                   >

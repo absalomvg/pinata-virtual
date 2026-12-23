@@ -1135,11 +1135,29 @@ export class RoomManager {
     return updated;
   }
 
-  cleanupInactiveRooms(maxAgeMs: number = 2 * 60 * 60 * 1000, now: number = Date.now()): number {
+  getLiveCounts(): { activeRoomsNow: number; activePlayersNow: number } {
+    let activePlayersNow = 0;
+    for (const room of this.rooms.values()) {
+      for (const p of room.players) {
+        if (p.connected) activePlayersNow += 1;
+      }
+    }
+    return {
+      activeRoomsNow: this.rooms.size,
+      activePlayersNow,
+    };
+  }
+
+  cleanupInactiveRooms(
+    maxAgeMs: number = 2 * 60 * 60 * 1000,
+    now: number = Date.now(),
+    onRemoved?: (code: string) => void,
+  ): number {
     let removed = 0;
     for (const [code, room] of this.rooms.entries()) {
       if (now - room.lastActivityAt > maxAgeMs) {
         this.rooms.delete(code);
+        onRemoved?.(code);
         removed++;
       }
     }

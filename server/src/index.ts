@@ -1,4 +1,5 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,7 @@ import {
   type SwingPayload,
 } from '../../shared/types.js';
 import { RoomManager } from './roomManager.js';
+import { MetricsStore } from './metricsStore.js';
 import { createStylizeRouter } from './routes/stylize.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -91,6 +93,52 @@ app.get('/api/youtube/meta', async (req, res) => {
 
 app.use('/api/pinata', createStylizeRouter());
 
+const metrics = new MetricsStore();
+void metrics.init();
+
+function verifyAdminToken(candidate: string): boolean {
+  const expected = (process.env.ADMIN_METRICS_TOKEN ?? '').trim();
+  if (!expected) return process.env.NODE_ENV !== 'production';
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+app.post('/api/metrics/lab-open', (_req, res) => {
+  metrics.recordLabEvent('webcam_lab_open');
+  res.status(204).end();
+});
+
+app.get('/api/admin/metrics', async (req, res) => {
+  const expected = (process.env.ADMIN_METRICS_TOKEN ?? '').trim();
+  if (process.env.NODE_ENV === 'production' && !expected) {
+    res.status(503).json({
+      ok: false,
+      error: 'ADMIN_METRICS_TOKEN no configurado en el servidor.',
+    });
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || '');
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const queryToken = String(req.query.token || '').trim();
+  const provided = bearerToken || queryToken;
+
+  if (!verifyAdminToken(provided)) {
+    res.status(401).json({ ok: false, error: 'Token inválido o faltante.' });
+    return;
+  }
+
+  const rawDays = Number(req.query.days || 30);
+  const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(365, Math.round(rawDays))) : 30;
+  const live = rooms.getLiveCounts();
+  const summary = await metrics.getSummary({ days, ...live });
+  res.json({ ok: true, summary });
+});
+
 // Serve built client in production
 const clientDistCandidates = [
   path.resolve(__dirname, '../../../client/dist'),
@@ -148,6 +196,7 @@ io.on('connection', (socket) => {
       title: payload?.title,
       config: payload?.config,
     });
+    metrics.recordSessionCreated(state.code, state.config.presetId, Boolean(state.config.freePlayMode));
     socket.join(state.code);
     ack?.({ ok: true, roomCode: state.code, hostToken, state });
   });
@@ -182,6 +231,7 @@ io.on('connection', (socket) => {
     };
     io.to(code).emit('room:closed', closedPayload);
     rooms.closeRoom(code);
+    metrics.recordSessionClosed(code);
     io.in(code).socketsLeave(code);
     ack?.({ ok: true });
   });
@@ -200,6 +250,11 @@ io.on('connection', (socket) => {
       return;
     }
     socket.join(result.state.code);
+    metrics.recordPlayerJoined(
+      result.state.code,
+      result.playerId,
+      result.state.players.filter((p) => p.connected).length,
+    );
     ack?.({
       ok: true,
       playerId: result.playerId,
@@ -215,6 +270,11 @@ io.on('connection', (socket) => {
     if (!rooms.isHostOrRemote(payload.roomCode, socket.id)) return;
     const state = rooms.updateConfig(payload.roomCode, payload.patch);
     if (state) {
+      metrics.recordConfigUpdated(state.code, {
+        presetId: payload.patch.presetId,
+        freePlayMode: payload.patch.freePlayMode,
+        usedCustom: payload.patch.presetId === 'custom' || Boolean(payload.patch.customData),
+      });
       io.to(state.code).emit('room:state', state);
     }
   });
@@ -275,6 +335,7 @@ io.on('connection', (socket) => {
     if (!code || !rooms.isHostOrRemote(code, socket.id)) return;
     const state = rooms.startRoundIntro(code);
     if (state && state.roundIntroEndsAt !== null) {
+      metrics.recordRoundStarted(state.code);
       io.to(state.code).emit('room:state', state);
       io.to(state.code).emit('round:intro_started', {
         roomCode: state.code,
@@ -328,6 +389,7 @@ io.on('connection', (socket) => {
     if (!resolved) return;
 
     // Broadcast hit result to entire room (Host & active phone & spectators)
+    metrics.recordHit(resolved.state.code, resolved.result.source, resolved.result.outcome);
     io.to(resolved.state.code).emit('pinata:hit_result', resolved.result);
     io.to(resolved.state.code).emit('room:state', resolved.state);
   });
@@ -344,6 +406,7 @@ io.on('connection', (socket) => {
     });
     if (!resolved) return;
 
+    metrics.recordHit(resolved.state.code, resolved.result.source, resolved.result.outcome);
     io.to(resolved.state.code).emit('pinata:hit_result', resolved.result);
     io.to(resolved.state.code).emit('room:state', resolved.state);
   });
@@ -463,6 +526,7 @@ io.on('connection', (socket) => {
       receiverSocketId: socket.id,
       senderSocketId: null,
     });
+    metrics.recordLabEvent('remote_cam_create');
     socket.join(`cam:${sessionId}`);
     ack?.({ ok: true, sessionId });
   });
@@ -492,6 +556,7 @@ io.on('connection', (socket) => {
         io.to(session.senderSocketId).emit('cam:peer_disconnected', { reason: 'replaced' });
       }
       session.senderSocketId = socket.id;
+      metrics.recordLabEvent('remote_cam_pair');
       socket.join(`cam:${sessionId}`);
       io.to(session.receiverSocketId).emit('cam:sender_joined', { sessionId });
       ack?.({ ok: true });
@@ -544,7 +609,7 @@ setInterval(() => {
 
 // Periodic cleanup of old rooms (every 15 min)
 setInterval(() => {
-  rooms.cleanupInactiveRooms();
+  rooms.cleanupInactiveRooms(undefined, undefined, (code) => metrics.recordSessionClosed(code));
 }, 15 * 60 * 1000);
 
 httpServer.listen(PORT, '0.0.0.0', () => {

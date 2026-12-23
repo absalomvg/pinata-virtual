@@ -24,7 +24,7 @@ import { HostAudio } from '../engine/HostAudio';
 import { PinataScene } from '../engine/PinataScene';
 import { PINATA_PRESETS } from '../host/pinataPresets';
 import { HandFistTracker } from './handFistDetector';
-import { RemoteCameraReceiver, type RemoteRtcStatus } from './remoteCameraRtc';
+import { liveCameraSession, type LiveCameraSnapshot } from './liveCameraSession';
 import {
   DEFAULT_PROJECTION_CONFIG,
   StickKinematicsEngine,
@@ -42,11 +42,9 @@ import {
   type UnclutchedBehavior,
   type WebcamCalibrationProfile,
 } from './webcamCalibration';
-import { drawFullBodyOverlay, drawPoseOverlay, WebcamPoseTracker } from './webcamPoseTracker';
+import { drawFullBodyOverlay, drawPoseOverlay } from './webcamPoseTracker';
 
 type LabTab = 'calibrate' | 'pinata';
-type CameraStatus = 'idle' | 'loading' | 'active' | 'error';
-type CameraSource = 'local' | 'remote' | null;
 
 const PUBLIC_ORIGIN_STORAGE_KEY = 'pinata_webcam_public_origin';
 
@@ -93,6 +91,8 @@ interface TelemetrySnapshot {
 
 interface WebcamLabViewProps {
   onNavigateHome: () => void;
+  returnTo?: string | null;
+  onNavigateBack?: (path: string) => void;
 }
 
 const FEATURED_PRESET_IDS: PinataPresetId[] = [
@@ -118,7 +118,11 @@ const ACTIVATION_RULE_OPTIONS: Array<{ id: StickActivationRule; label: string; h
   { id: 'always', label: 'Libre', hint: 'Sin bloqueo del palo de piñata.' },
 ];
 
-export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) => {
+export const WebcamLabView: React.FC<WebcamLabViewProps> = ({
+  onNavigateHome,
+  returnTo = null,
+  onNavigateBack,
+}) => {
   const initialCal = useMemo(() => loadWebcamCalibration(), []);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -126,9 +130,7 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
   const skeletonCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<PinataScene | null>(null);
-  const trackerRef = useRef<WebcamPoseTracker | null>(null);
   const fistTrackerRef = useRef<HandFistTracker>(new HandFistTracker());
-  const remoteReceiverRef = useRef<RemoteCameraReceiver | null>(null);
   const kinematicsRef = useRef<StickKinematicsEngine>(
     new StickKinematicsEngine({
       stickLength: initialCal.stickLength,
@@ -155,12 +157,10 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
   // Start in Calibration Studio so the user can dial in body points & grip first
   const [labTab, setLabTab] = useState<LabTab>('calibrate');
   const [displayMode, setDisplayMode] = useState<PreferredLabView>(initialCal.preferredView);
-  const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle');
-  const [cameraSource, setCameraSource] = useState<CameraSource>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [sessionSnap, setSessionSnap] = useState<LiveCameraSnapshot>(() =>
+    liveCameraSession.getSnapshot(),
+  );
   const [qrOpen, setQrOpen] = useState(false);
-  const [remoteSessionId, setRemoteSessionId] = useState<string | null>(null);
-  const [remoteStatus, setRemoteStatus] = useState<RemoteRtcStatus>('idle');
   const [remoteQrDataUrl, setRemoteQrDataUrl] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
@@ -168,6 +168,12 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
     if (!isLocalhostOrigin(window.location.origin)) return window.location.origin;
     return localStorage.getItem(PUBLIC_ORIGIN_STORAGE_KEY) || window.location.origin;
   });
+
+  const cameraStatus = sessionSnap.status;
+  const cameraSource = sessionSnap.source;
+  const cameraError = sessionSnap.error;
+  const remoteSessionId = sessionSnap.remoteSessionId;
+  const remoteStatus = sessionSnap.remoteStatus;
   const [controlsOpen, setControlsOpen] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
 
@@ -204,8 +210,6 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
   displayModeRef.current = displayMode;
   const profileRef = useRef<WebcamCalibrationProfile>(profile);
   profileRef.current = profile;
-  const cameraSourceRef = useRef<CameraSource>(cameraSource);
-  cameraSourceRef.current = cameraSource;
   const hpRef = useRef(hp);
   hpRef.current = hp;
   const damageStageRef = useRef<0 | 1 | 2 | 3 | 4>(damageStage);
@@ -381,6 +385,7 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
 
   // Mount Three.js scene once
   useEffect(() => {
+    void fetch('/api/metrics/lab-open', { method: 'POST' }).catch(() => {});
     if (!canvasHostRef.current) return;
     const scene = new PinataScene(canvasHostRef.current);
     scene.setStrikeZonesVisible(false);
@@ -457,8 +462,7 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
       setTelemetry((prev) => ({ ...prev, handsModelStatus: 'off' }));
       return;
     }
-    const tracker = trackerRef.current;
-    if (!tracker) return;
+    const tracker = liveCameraSession.getTracker();
     if (tracker.isHandsReady()) {
       setTelemetry((prev) => ({ ...prev, handsModelStatus: 'ready' }));
       return;
@@ -474,6 +478,44 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
       cancelled = true;
     };
   }, [cameraStatus, needsHands]);
+
+  // Subscribe to persistent camera session so phone/local cameras stay linked across HostView <-> Lab
+  useEffect(() => {
+    return liveCameraSession.subscribe((next) => {
+      setSessionSnap(next);
+      if (next.status === 'active' && next.source === 'remote') {
+        setQrOpen(false);
+      }
+      if (next.status === 'active') {
+        setTelemetry((prev) => ({ ...prev, delegate: next.delegate }));
+      } else if (next.status === 'idle') {
+        setTelemetry((prev) => ({
+          ...prev,
+          fps: 0,
+          personDetected: false,
+          clutched: false,
+          activeGrip: 'none',
+          tipSpeed: 0,
+          leftDetected: false,
+          rightDetected: false,
+          leftFist: false,
+          rightFist: false,
+          leftCurl: null,
+          rightCurl: null,
+          handsTogether: false,
+          handsDistanceRatio: null,
+          handsModelStatus: 'off',
+        }));
+      }
+    });
+  }, []);
+
+  // Re-attach the active stream to this view's <video> element whenever mounted/active
+  useEffect(() => {
+    if (videoRef.current) {
+      liveCameraSession.attachVideo(videoRef.current);
+    }
+  });
 
   // Sync mute
   useEffect(() => {
@@ -519,164 +561,38 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
       cancelAnimationFrame(trackingRafRef.current);
       trackingRafRef.current = null;
     }
-    trackerRef.current?.stopCamera(videoRef.current);
-    if (remoteReceiverRef.current) {
-      remoteReceiverRef.current.dispose();
-      remoteReceiverRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    liveCameraSession.stop();
     kinematicsRef.current.reset();
     fistTrackerRef.current.reset();
     sceneRef.current?.updateVirtualStick(null, profileRef.current.minSwingSpeed);
-    setCameraSource(null);
-    setRemoteSessionId(null);
-    setRemoteStatus('idle');
     setQrOpen(false);
-    setCameraStatus('idle');
-    setTelemetry((prev) => ({
-      ...prev,
-      fps: 0,
-      personDetected: false,
-      clutched: false,
-      activeGrip: 'none',
-      tipSpeed: 0,
-      leftDetected: false,
-      rightDetected: false,
-      leftFist: false,
-      rightFist: false,
-      leftCurl: null,
-      rightCurl: null,
-      handsTogether: false,
-      handsDistanceRatio: null,
-      handsModelStatus: 'off',
-    }));
   }, []);
 
   const startCamera = useCallback(async () => {
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-
-    if (remoteReceiverRef.current) {
-      remoteReceiverRef.current.dispose();
-      remoteReceiverRef.current = null;
-    }
-    setRemoteSessionId(null);
-    setRemoteStatus('idle');
-    setQrOpen(false);
-
     audioRef.current?.unlock();
-    setCameraStatus('loading');
-    setCameraError(null);
-
-    try {
-      if (!trackerRef.current) {
-        trackerRef.current = new WebcamPoseTracker();
-      }
-      const delegate = await trackerRef.current.init();
-      if (ruleNeedsHandLandmarker(profileRef.current.activationRule)) {
-        void trackerRef.current.ensureHands();
-      }
-      await trackerRef.current.startCamera(videoEl);
-      kinematicsRef.current.reset();
-      fistTrackerRef.current.reset();
-      setCameraSource('local');
-      setTelemetry((prev) => ({ ...prev, delegate }));
-      setCameraStatus('active');
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo iniciar la cámara o cargar el modelo de MediaPipe.';
-      setCameraError(msg);
-      setCameraStatus('error');
-    }
+    setQrOpen(false);
+    kinematicsRef.current.reset();
+    fistTrackerRef.current.reset();
+    await liveCameraSession.startLocal(
+      videoRef.current,
+      ruleNeedsHandLandmarker(profileRef.current.activationRule),
+    );
   }, []);
 
   const startRemoteCamera = useCallback(async () => {
     audioRef.current?.unlock();
-    if (trackingRafRef.current !== null) {
-      cancelAnimationFrame(trackingRafRef.current);
-      trackingRafRef.current = null;
+    if (videoRef.current) {
+      liveCameraSession.attachVideo(videoRef.current);
     }
-    trackerRef.current?.stopCamera(videoRef.current);
-    if (remoteReceiverRef.current) {
-      remoteReceiverRef.current.dispose();
-      remoteReceiverRef.current = null;
-    }
-    setCameraError(null);
-    setCameraSource(null);
     setQrOpen(true);
-    setRemoteStatus('waiting');
-
-    const receiver = new RemoteCameraReceiver({
-      onStatusChange: (next) => {
-        setRemoteStatus(next);
-      },
-      onRemoteStream: async (stream) => {
-        const videoEl = videoRef.current;
-        if (!videoEl) return;
-        try {
-          setCameraStatus('loading');
-          if (!trackerRef.current) {
-            trackerRef.current = new WebcamPoseTracker();
-          }
-          const delegate = await trackerRef.current.init();
-          if (ruleNeedsHandLandmarker(profileRef.current.activationRule)) {
-            void trackerRef.current.ensureHands();
-          }
-          videoEl.srcObject = stream;
-          videoEl.playsInline = true;
-          videoEl.muted = true;
-          await videoEl.play();
-          kinematicsRef.current.reset();
-          fistTrackerRef.current.reset();
-          setCameraSource('remote');
-          setTelemetry((prev) => ({ ...prev, delegate }));
-          setCameraStatus('active');
-          setQrOpen(false);
-        } catch (err) {
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'No se pudo iniciar el tracking sobre el video del celular.';
-          setCameraError(msg);
-          setCameraStatus('error');
-        }
-      },
-      onPeerDisconnected: () => {
-        if (trackingRafRef.current !== null) {
-          cancelAnimationFrame(trackingRafRef.current);
-          trackingRafRef.current = null;
-        }
-        if (videoRef.current) {
-          videoRef.current.srcObject = null;
-        }
-        kinematicsRef.current.reset();
-        fistTrackerRef.current.reset();
-        sceneRef.current?.updateVirtualStick(null, profileRef.current.minSwingSpeed);
-        if (cameraSourceRef.current === 'remote') {
-          setCameraStatus('idle');
-          setCameraSource(null);
-        }
-      },
-      onError: (msg) => {
-        setCameraError(msg);
-      },
-    });
-    remoteReceiverRef.current = receiver;
-
+    kinematicsRef.current.reset();
+    fistTrackerRef.current.reset();
     try {
-      const id = await receiver.startSession();
-      setRemoteSessionId(id);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo abrir la sesión de cámara remota.';
-      setCameraError(msg);
-      setRemoteStatus('error');
+      await liveCameraSession.startRemote(
+        ruleNeedsHandLandmarker(profileRef.current.activationRule),
+      );
+    } catch {
+      // Error surfaced through liveCameraSession snapshot
     }
   }, []);
 
@@ -695,6 +611,11 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
   useEffect(() => {
     if (cameraStatus !== 'active') return;
 
+    const tracker = liveCameraSession.getTracker();
+    tracker.resetVideoCursor();
+    kinematicsRef.current.reset();
+    fistTrackerRef.current.reset();
+
     let cancelled = false;
     let framesInWindow = 0;
     let windowStart = performance.now();
@@ -706,9 +627,8 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
       trackingRafRef.current = requestAnimationFrame(tick);
 
       const videoEl = videoRef.current;
-      const tracker = trackerRef.current;
       const scene = sceneRef.current;
-      if (!videoEl || !tracker || !scene) return;
+      if (!videoEl || !scene) return;
 
       const curProfile = profileRef.current;
       const detectHands = ruleNeedsHandLandmarker(curProfile.activationRule);
@@ -862,17 +782,14 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
     };
   }, [applyHit, cameraStatus]);
 
-  // Clean up camera + MediaPipe models on unmount
+  // Detach <video> on unmount WITHOUT closing the live phone/local camera session
   useEffect(() => {
     const videoEl = videoRef.current;
     return () => {
       if (trackingRafRef.current !== null) {
         cancelAnimationFrame(trackingRafRef.current);
       }
-      trackerRef.current?.dispose(videoEl);
-      trackerRef.current = null;
-      remoteReceiverRef.current?.dispose();
-      remoteReceiverRef.current = null;
+      liveCameraSession.detachVideo(videoEl);
     };
   }, []);
 
@@ -940,13 +857,17 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
           <button
             type="button"
             onClick={() => {
-              stopCamera();
-              onNavigateHome();
+              if (returnTo && onNavigateBack) {
+                onNavigateBack(returnTo);
+              } else {
+                stopCamera();
+                onNavigateHome();
+              }
             }}
             className="loteria-btn inline-flex items-center gap-1.5 rounded-[4px] border-2 border-[#261A16] bg-[#FBF7EE] px-3 py-2 text-xs font-extrabold uppercase tracking-wider text-[#261A16]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Inicio
+            {returnTo ? 'Volver a la sala' : 'Inicio'}
           </button>
 
           {/* Main Tab Switcher: Calibración vs Piñata 3D */}
@@ -1777,13 +1698,27 @@ export const WebcamLabView: React.FC<WebcamLabViewProps> = ({ onNavigateHome }) 
             )}
 
             {labTab === 'calibrate' && (
-              <button
-                type="button"
-                onClick={() => setLabTab('pinata')}
-                className="loteria-btn w-full rounded-[4px] border-2 border-[#261A16] bg-[#C82829] py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#FBF7EE]"
-              >
-                Probar con Piñata 3D →
-              </button>
+              <div className="space-y-1.5">
+                {returnTo && onNavigateBack && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSaveCalibration();
+                      onNavigateBack(returnTo);
+                    }}
+                    className="loteria-btn w-full rounded-[4px] border-2 border-[#261A16] bg-[#2A7B4F] py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#FBF7EE]"
+                  >
+                    Guardar y volver a la sala
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLabTab('pinata')}
+                  className="loteria-btn w-full rounded-[4px] border-2 border-[#261A16] bg-[#C82829] py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#FBF7EE]"
+                >
+                  Probar con Piñata 3D →
+                </button>
+              </div>
             )}
           </div>
         </aside>

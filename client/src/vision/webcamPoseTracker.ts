@@ -53,6 +53,15 @@ export class WebcamPoseTracker {
     return this.handLoading;
   }
 
+  /**
+   * Resets only the video frame cursor so a new <video> element re-attached to
+   * the same live stream can immediately be processed while keeping detectForVideo
+   * timestamps strictly monotonic.
+   */
+  resetVideoCursor(): void {
+    this.lastVideoTime = -1;
+  }
+
   async init(): Promise<TrackerDelegate> {
     if (this.landmarker) return this.delegate;
 

@@ -3,7 +3,12 @@ import type React from 'react';
 import QRCode from 'qrcode';
 import type { PinataScene } from '../engine/PinataScene';
 import { HandFistTracker } from './handFistDetector';
-import { RemoteCameraReceiver, type RemoteRtcStatus } from './remoteCameraRtc';
+import {
+  liveCameraSession,
+  type CameraInputSource,
+  type CameraInputStatus,
+  type LiveCameraSnapshot,
+} from './liveCameraSession';
 import {
   DEFAULT_PROJECTION_CONFIG,
   StickKinematicsEngine,
@@ -14,10 +19,9 @@ import {
   type PreferredLabView,
   type WebcamCalibrationProfile,
 } from './webcamCalibration';
-import { drawFullBodyOverlay, drawPoseOverlay, WebcamPoseTracker } from './webcamPoseTracker';
+import { drawFullBodyOverlay, drawPoseOverlay } from './webcamPoseTracker';
 
-export type CameraInputStatus = 'idle' | 'loading' | 'active' | 'error';
-export type CameraInputSource = 'local' | 'remote' | null;
+export type { CameraInputSource, CameraInputStatus };
 
 export const PUBLIC_ORIGIN_STORAGE_KEY = 'pinata_webcam_public_origin';
 
@@ -85,8 +89,9 @@ export interface UseWebcamStickControllerOptions {
 }
 
 /**
- * Reusable webcam / WebRTC phone-camera pose tracking + 3D virtual stick
- * controller shared between HostView and future calibration flows.
+ * Reusable webcam / WebRTC phone-camera pose tracking + 3D virtual piñata stick
+ * controller backed by the module-level `liveCameraSession` singleton so an
+ * already-linked phone camera stays connected across HostView <-> /webcam-lab.
  */
 export function useWebcamStickController({
   sceneRef,
@@ -99,9 +104,7 @@ export function useWebcamStickController({
   onDirectHit,
   onBeforeStart,
 }: UseWebcamStickControllerOptions) {
-  const trackerRef = useRef<WebcamPoseTracker | null>(null);
   const fistTrackerRef = useRef<HandFistTracker>(new HandFistTracker());
-  const remoteReceiverRef = useRef<RemoteCameraReceiver | null>(null);
   const kinematicsRef = useRef<StickKinematicsEngine>(
     new StickKinematicsEngine({
       stickLength: profile.stickLength,
@@ -117,12 +120,10 @@ export function useWebcamStickController({
   );
   const trackingRafRef = useRef<number | null>(null);
 
-  const [cameraStatus, setCameraStatus] = useState<CameraInputStatus>('idle');
-  const [cameraSource, setCameraSource] = useState<CameraInputSource>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [sessionSnap, setSessionSnap] = useState<LiveCameraSnapshot>(() =>
+    liveCameraSession.getSnapshot(),
+  );
   const [qrOpen, setQrOpen] = useState(false);
-  const [remoteSessionId, setRemoteSessionId] = useState<string | null>(null);
-  const [remoteStatus, setRemoteStatus] = useState<RemoteRtcStatus>('idle');
   const [remoteQrDataUrl, setRemoteQrDataUrl] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
@@ -130,7 +131,16 @@ export function useWebcamStickController({
     if (!isLocalhostOrigin(window.location.origin)) return window.location.origin;
     return localStorage.getItem(PUBLIC_ORIGIN_STORAGE_KEY) || window.location.origin;
   });
-  const [telemetry, setTelemetry] = useState<StickTelemetrySnapshot>(EMPTY_TELEMETRY);
+  const [telemetry, setTelemetry] = useState<StickTelemetrySnapshot>(() => ({
+    ...EMPTY_TELEMETRY,
+    delegate: liveCameraSession.getSnapshot().delegate,
+  }));
+
+  const cameraStatus = sessionSnap.status;
+  const cameraSource = sessionSnap.source;
+  const cameraError = sessionSnap.error;
+  const remoteSessionId = sessionSnap.remoteSessionId;
+  const remoteStatus = sessionSnap.remoteStatus;
 
   // Live refs for RAF loop
   const profileRef = useRef(profile);
@@ -141,10 +151,40 @@ export function useWebcamStickController({
   canHitRef.current = canHit;
   const onDirectHitRef = useRef(onDirectHit);
   onDirectHitRef.current = onDirectHit;
-  const cameraSourceRef = useRef<CameraInputSource>(cameraSource);
-  cameraSourceRef.current = cameraSource;
 
   const needsHands = ruleNeedsHandLandmarker(profile.activationRule);
+
+  // Subscribe to persistent camera session
+  useEffect(() => {
+    return liveCameraSession.subscribe((next) => {
+      setSessionSnap(next);
+      if (next.status === 'active' && next.source === 'remote') {
+        setQrOpen(false);
+      }
+      if (next.status === 'idle') {
+        setTelemetry((prev) => ({ ...EMPTY_TELEMETRY, delegate: next.delegate || prev.delegate }));
+      }
+    });
+  }, []);
+
+  // Attach/re-attach current <video> whenever it mounts or stream becomes active
+  useEffect(() => {
+    if (videoRef.current) {
+      liveCameraSession.attachVideo(videoRef.current);
+    }
+  });
+
+  // Detach (without stopping!) on unmount so HostView <-> /webcam-lab preserves phone camera
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    return () => {
+      if (trackingRafRef.current !== null) {
+        cancelAnimationFrame(trackingRafRef.current);
+        trackingRafRef.current = null;
+      }
+      liveCameraSession.detachVideo(videoEl);
+    };
+  }, [videoRef]);
 
   const normalizedPublicOrigin = useMemo(() => {
     const raw = publicOrigin.trim().replace(/\/+$/, '');
@@ -225,8 +265,7 @@ export function useWebcamStickController({
       setTelemetry((prev) => ({ ...prev, handsModelStatus: 'off' }));
       return;
     }
-    const tracker = trackerRef.current;
-    if (!tracker) return;
+    const tracker = liveCameraSession.getTracker();
     if (tracker.isHandsReady()) {
       setTelemetry((prev) => ({ ...prev, handsModelStatus: 'ready' }));
       return;
@@ -266,14 +305,7 @@ export function useWebcamStickController({
       cancelAnimationFrame(trackingRafRef.current);
       trackingRafRef.current = null;
     }
-    trackerRef.current?.stopCamera(videoRef.current);
-    if (remoteReceiverRef.current) {
-      remoteReceiverRef.current.dispose();
-      remoteReceiverRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    liveCameraSession.stop();
     if (skeletonCanvasRef.current) {
       const ctx = skeletonCanvasRef.current.getContext('2d');
       ctx?.clearRect(0, 0, skeletonCanvasRef.current.width, skeletonCanvasRef.current.height);
@@ -283,142 +315,36 @@ export function useWebcamStickController({
     sceneRef.current?.updateVirtualStick(null, profileRef.current.minSwingSpeed);
     sceneRef.current?.setTransparentBackground(false);
     sceneRef.current?.setStrikeZonesVisible(true);
-    setCameraSource(null);
-    setRemoteSessionId(null);
-    setRemoteStatus('idle');
     setQrOpen(false);
-    setCameraStatus('idle');
-    setCameraError(null);
-    setTelemetry(EMPTY_TELEMETRY);
-  }, [sceneRef, skeletonCanvasRef, videoRef]);
+  }, [sceneRef, skeletonCanvasRef]);
 
   const startLocalCamera = useCallback(async () => {
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-
     onBeforeStart?.();
-    if (remoteReceiverRef.current) {
-      remoteReceiverRef.current.dispose();
-      remoteReceiverRef.current = null;
-    }
-    setRemoteSessionId(null);
-    setRemoteStatus('idle');
     setQrOpen(false);
-    setCameraStatus('loading');
-    setCameraError(null);
-
-    try {
-      if (!trackerRef.current) {
-        trackerRef.current = new WebcamPoseTracker();
-      }
-      const delegate = await trackerRef.current.init();
-      if (ruleNeedsHandLandmarker(profileRef.current.activationRule)) {
-        void trackerRef.current.ensureHands();
-      }
-      await trackerRef.current.startCamera(videoEl);
-      kinematicsRef.current.reset();
-      fistTrackerRef.current.reset();
-      setCameraSource('local');
-      setTelemetry((prev) => ({ ...prev, delegate }));
-      setCameraStatus('active');
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo iniciar la cámara local o cargar MediaPipe.';
-      setCameraError(msg);
-      setCameraStatus('error');
-    }
+    kinematicsRef.current.reset();
+    fistTrackerRef.current.reset();
+    await liveCameraSession.startLocal(
+      videoRef.current,
+      ruleNeedsHandLandmarker(profileRef.current.activationRule),
+    );
   }, [onBeforeStart, videoRef]);
 
   const startRemoteCamera = useCallback(async () => {
     onBeforeStart?.();
-    if (trackingRafRef.current !== null) {
-      cancelAnimationFrame(trackingRafRef.current);
-      trackingRafRef.current = null;
+    if (videoRef.current) {
+      liveCameraSession.attachVideo(videoRef.current);
     }
-    trackerRef.current?.stopCamera(videoRef.current);
-    if (remoteReceiverRef.current) {
-      remoteReceiverRef.current.dispose();
-      remoteReceiverRef.current = null;
-    }
-    setCameraError(null);
-    setCameraSource(null);
     setQrOpen(true);
-    setRemoteStatus('waiting');
-
-    const receiver = new RemoteCameraReceiver({
-      onStatusChange: (next) => {
-        setRemoteStatus(next);
-      },
-      onRemoteStream: async (stream) => {
-        const videoEl = videoRef.current;
-        if (!videoEl) return;
-        try {
-          setCameraStatus('loading');
-          if (!trackerRef.current) {
-            trackerRef.current = new WebcamPoseTracker();
-          }
-          const delegate = await trackerRef.current.init();
-          if (ruleNeedsHandLandmarker(profileRef.current.activationRule)) {
-            void trackerRef.current.ensureHands();
-          }
-          videoEl.srcObject = stream;
-          videoEl.playsInline = true;
-          videoEl.muted = true;
-          await videoEl.play();
-          kinematicsRef.current.reset();
-          fistTrackerRef.current.reset();
-          setCameraSource('remote');
-          setTelemetry((prev) => ({ ...prev, delegate }));
-          setCameraStatus('active');
-          setQrOpen(false);
-        } catch (err) {
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'No se pudo iniciar el tracking sobre el video del celular.';
-          setCameraError(msg);
-          setCameraStatus('error');
-        }
-      },
-      onPeerDisconnected: () => {
-        if (trackingRafRef.current !== null) {
-          cancelAnimationFrame(trackingRafRef.current);
-          trackingRafRef.current = null;
-        }
-        if (videoRef.current) {
-          videoRef.current.srcObject = null;
-        }
-        kinematicsRef.current.reset();
-        fistTrackerRef.current.reset();
-        sceneRef.current?.updateVirtualStick(null, profileRef.current.minSwingSpeed);
-        sceneRef.current?.setTransparentBackground(false);
-        sceneRef.current?.setStrikeZonesVisible(true);
-        if (cameraSourceRef.current === 'remote') {
-          setCameraStatus('idle');
-          setCameraSource(null);
-          setTelemetry(EMPTY_TELEMETRY);
-        }
-      },
-      onError: (msg) => {
-        setCameraError(msg);
-      },
-    });
-    remoteReceiverRef.current = receiver;
-
+    kinematicsRef.current.reset();
+    fistTrackerRef.current.reset();
     try {
-      const id = await receiver.startSession();
-      setRemoteSessionId(id);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo abrir la sesión de cámara remota.';
-      setCameraError(msg);
-      setRemoteStatus('error');
+      await liveCameraSession.startRemote(
+        ruleNeedsHandLandmarker(profileRef.current.activationRule),
+      );
+    } catch {
+      // Error already surfaced via liveCameraSession snapshot
     }
-  }, [onBeforeStart, sceneRef, videoRef]);
+  }, [onBeforeStart, videoRef]);
 
   const handleCopySenderLink = useCallback(async () => {
     if (!remoteSenderUrl) return;
@@ -435,6 +361,11 @@ export function useWebcamStickController({
   useEffect(() => {
     if (cameraStatus !== 'active') return;
 
+    const tracker = liveCameraSession.getTracker();
+    tracker.resetVideoCursor();
+    kinematicsRef.current.reset();
+    fistTrackerRef.current.reset();
+
     let cancelled = false;
     let framesInWindow = 0;
     let windowStart = performance.now();
@@ -446,9 +377,8 @@ export function useWebcamStickController({
       trackingRafRef.current = requestAnimationFrame(tick);
 
       const videoEl = videoRef.current;
-      const tracker = trackerRef.current;
       const scene = sceneRef.current;
-      if (!videoEl || !tracker || !scene) return;
+      if (!videoEl || !scene) return;
 
       const curProfile = profileRef.current;
       const detectHands = ruleNeedsHandLandmarker(curProfile.activationRule);
@@ -589,20 +519,6 @@ export function useWebcamStickController({
       }
     };
   }, [cameraStatus, pipCanvasRef, sceneRef, skeletonCanvasRef, videoRef]);
-
-  // Clean up camera + MediaPipe models on unmount
-  useEffect(() => {
-    const videoEl = videoRef.current;
-    return () => {
-      if (trackingRafRef.current !== null) {
-        cancelAnimationFrame(trackingRafRef.current);
-      }
-      trackerRef.current?.dispose(videoEl);
-      trackerRef.current = null;
-      remoteReceiverRef.current?.dispose();
-      remoteReceiverRef.current = null;
-    };
-  }, [videoRef]);
 
   return {
     cameraStatus,

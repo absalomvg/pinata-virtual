@@ -3,6 +3,7 @@ import { normalizeRoomCode, type RoomState } from '../../shared/types';
 import { MobileView } from './controller/MobileView';
 import { HomeView } from './home/HomeView';
 import { HostView } from './host/HostView';
+import { AdminMetricsView } from './admin/AdminMetricsView';
 import { WebcamLabView } from './vision/WebcamLabView';
 import { WebcamSenderView } from './vision/WebcamSenderView';
 import { getStoredLocale } from './i18n';
@@ -10,8 +11,9 @@ import { TRANSLATIONS } from './i18n/translations';
 
 type AppRoute =
   | { mode: 'home' }
+  | { mode: 'admin' }
   | { mode: 'host'; code: string }
-  | { mode: 'webcam-lab' }
+  | { mode: 'webcam-lab'; returnTo?: string | null }
   | { mode: 'webcam-sender'; sessionId: string }
   | {
       mode: 'play';
@@ -24,8 +26,14 @@ function parseRoute(): AppRoute {
   const path = window.location.pathname;
   const params = new URLSearchParams(window.location.search);
 
+  if (/^\/admin\/?$/i.test(path)) {
+    return { mode: 'admin' };
+  }
+
   if (/^\/webcam-lab\/?$/i.test(path)) {
-    return { mode: 'webcam-lab' };
+    const rawReturn = (params.get('returnTo') || '').trim();
+    const returnTo = /^\/host\/[A-Za-z0-9-]{1,12}$/i.test(rawReturn) ? rawReturn : null;
+    return { mode: 'webcam-lab', returnTo };
   }
 
   const senderMatch = path.match(/^\/webcam-sender\/([A-Za-z0-9_-]{3,24})\/?$/i);
@@ -176,8 +184,14 @@ export const App: React.FC = () => {
           initialHostRemoteToken={route.hostRemoteToken ?? null}
           onNavigateHome={() => navigate('/')}
         />
+      ) : route.mode === 'admin' ? (
+        <AdminMetricsView onNavigateHome={() => navigate('/')} />
       ) : route.mode === 'webcam-lab' ? (
-        <WebcamLabView onNavigateHome={() => navigate('/')} />
+        <WebcamLabView
+          returnTo={route.returnTo ?? null}
+          onNavigateBack={(path) => navigate(path)}
+          onNavigateHome={() => navigate('/')}
+        />
       ) : route.mode === 'webcam-sender' ? (
         <WebcamSenderView
           key={route.sessionId}

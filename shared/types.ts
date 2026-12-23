@@ -349,3 +349,62 @@ export const STICK_COLORS = [
   '#E5A91A', // Maíz
   '#7B3FA0', // Papel Morado
 ];
+
+export interface UsageDailyPoint {
+  day: string;
+  sessions: number;
+  players: number;
+  hits: number;
+  broken: number;
+}
+
+export interface UsageSessionRow {
+  sessionId: string;
+  roomCode: string;
+  startedAt: number;
+  endedAt: number | null;
+  durationSec: number;
+  uniquePlayers: number;
+  peakPlayers: number;
+  roundsStarted: number;
+  totalHits: number;
+  pinatasBroken: number;
+  hitsGyro: number;
+  hitsTouch: number;
+  hitsKeyboard: number;
+  hitsWebcam: number;
+  lastPresetId: string;
+  usedCustomPinata: boolean;
+  freePlayMode: boolean;
+  closed: boolean;
+}
+
+export interface UsageMetricsSummary {
+  backend: 'postgres' | 'memory';
+  windowDays: number;
+  generatedAt: number;
+  activeRoomsNow: number;
+  activePlayersNow: number;
+  totals: {
+    sessions: number;
+    uniquePlayersTotal: number;
+    avgPlayersPerSession: number;
+    maxPeakPlayers: number;
+    roundsStarted: number;
+    pinatasBroken: number;
+    totalHits: number;
+    freePlaySessions: number;
+    remoteCameraSessions: number;
+    webcamLabVisits: number;
+    remoteCameraPairs: number;
+  };
+  hitsBySource: {
+    gyro: number;
+    touch: number;
+    keyboard: number;
+    webcam: number;
+  };
+  daily: UsageDailyPoint[];
+  topPinatas: Array<{ presetId: string; count: number }>;
+  recentSessions: UsageSessionRow[];
+}
